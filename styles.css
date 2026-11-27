@@ -1,0 +1,176 @@
+/* Knowledge Mind Map Plugin */
+
+.kmm-view-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  padding: 8px 12px 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.kmm-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.kmm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.kmm-btn {
+  font-size: 0.8rem;
+  padding: 3px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.kmm-btn:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.kmm-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-left: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.kmm-search {
+  margin-left: auto;
+  min-width: 150px;
+  max-width: 260px;
+  font-size: 0.82rem;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+
+.kmm-stage {
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  width: 100%;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-primary-alt, var(--background-secondary));
+  overflow: hidden;
+  user-select: none;
+}
+
+.kmm-svg {
+  display: block;
+  cursor: grab;
+}
+
+.kmm-svg.kmm-panning {
+  cursor: grabbing;
+}
+
+.kmm-edge {
+  fill: none;
+  stroke-width: 1.8;
+  stroke-opacity: 0.65;
+}
+
+.kmm-prereq-edge {
+  fill: none;
+  stroke: var(--text-accent);
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+  stroke-opacity: 0.55;
+  pointer-events: none;
+}
+
+.kmm-node-hit {
+  cursor: pointer;
+}
+
+.kmm-card {
+  fill: var(--background-primary);
+  stroke-width: 1.6;
+  transition: filter 0.12s ease, stroke-width 0.12s ease;
+}
+
+.kmm-node-root .kmm-card {
+  fill: var(--interactive-accent);
+  stroke-width: 0;
+}
+
+.kmm-node-virtual .kmm-card {
+  stroke-dasharray: 5 3;
+}
+
+.kmm-node-hit:hover .kmm-card {
+  stroke-width: 2.5;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.2));
+}
+
+.kmm-node-match .kmm-card {
+  stroke: var(--text-accent) !important;
+  stroke-width: 2.8;
+}
+
+.kmm-node-prereq-hi .kmm-card {
+  stroke: var(--text-accent) !important;
+  stroke-width: 2.6;
+  stroke-dasharray: 4 2;
+}
+
+.kmm-label {
+  font-size: 12.5px;
+  fill: var(--text-normal);
+  pointer-events: none;
+}
+
+.kmm-node-root .kmm-label {
+  fill: var(--text-on-accent, #ffffff);
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.kmm-toggle-pill {
+  cursor: pointer;
+}
+
+.kmm-pill-bg {
+  fill: var(--background-secondary);
+  stroke-width: 1.4;
+}
+
+.kmm-toggle-pill:hover .kmm-pill-bg {
+  fill: var(--background-modifier-hover);
+  stroke-width: 2;
+}
+
+.kmm-pill-txt {
+  font-size: 9.5px;
+  font-weight: 600;
+  fill: var(--text-muted);
+  pointer-events: none;
+}
+
+.kmm-empty {
+  color: var(--text-muted);
+  font-style: italic;
+  padding: 16px;
+}

@@ -1,0 +1,10 @@
+{
+  "id": "knowledge-mind-map",
+  "name": "Knowledge Mind Map",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "Interactive expandable mind map built from configurable parent and prerequisite frontmatter fields, ordered topologically.",
+  "isDesktopOnly": false,
+  "author": "PeihengLu",
+  "authorUrl": "https://github.com/PeihengLu"
+}
