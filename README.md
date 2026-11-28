@@ -90,10 +90,10 @@ Open **Settings → Community plugins → Vault Tree Map**:
 
 ## Installation
 
-### Via BRAT (recommended before official listing)
-1. Install the **BRAT** community plugin in Obsidian.
-2. Open BRAT settings → **Add Beta plugin** and enter `PeihengLu/obsidian-vault-tree-map`.
-3. Enable **Vault Tree Map** in **Settings → Community plugins**.
+### From Obsidian Community Plugins (recommended)
+1. Open the [Vault Tree Map plugin page](https://community.obsidian.md/plugins/vault-tree-map), or open **Settings → Community plugins** in Obsidian (turn off Restricted mode if needed).
+2. Click **Browse** and search for **Vault Tree Map**.
+3. Click **Install**, then **Enable**.
 
 ### Manual
 1. Download `main.js`, `manifest.json`, and `styles.css` from the latest GitHub release.
