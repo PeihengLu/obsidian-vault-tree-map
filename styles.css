@@ -129,13 +129,13 @@
   filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.2));
 }
 
-.vtm-node-match .vtm-card {
-  stroke: var(--text-accent) !important;
+.vtm-node.vtm-node-match .vtm-card {
+  stroke: var(--text-accent);
   stroke-width: 2.8;
 }
 
-.vtm-node-prereq-hi .vtm-card {
-  stroke: var(--text-accent) !important;
+.vtm-node.vtm-node-prereq-hi .vtm-card {
+  stroke: var(--text-accent);
   stroke-width: 2.6;
   stroke-dasharray: 4 2;
 }
@@ -188,14 +188,14 @@
   opacity: 0.35;
 }
 
-.vtm-node-drop-valid .vtm-card {
-  stroke: var(--color-green, #2ea043) !important;
+.vtm-node.vtm-node-drop-valid .vtm-card {
+  stroke: var(--color-green, #2ea043);
   stroke-width: 3;
   filter: drop-shadow(0 0 6px rgba(46, 160, 67, 0.45));
 }
 
-.vtm-node-drop-invalid .vtm-card {
-  stroke: var(--color-red, #e5534b) !important;
+.vtm-node.vtm-node-drop-invalid .vtm-card {
+  stroke: var(--color-red, #e5534b);
   stroke-width: 3;
   filter: drop-shadow(0 0 6px rgba(229, 83, 75, 0.45));
 }
