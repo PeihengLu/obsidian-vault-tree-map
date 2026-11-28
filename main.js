@@ -2,9 +2,9 @@
 
 const { Plugin, ItemView, PluginSettingTab, Setting } = require('obsidian');
 
-const VIEW_TYPE = 'knowledge-mind-map-view';
+const VIEW_TYPE = 'vault-tree-map-view';
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const VIRTUAL_ROOT = '__kmm_virtual_root__';
+const VIRTUAL_ROOT = '__vtm_virtual_root__';
 
 const BRANCH_COLORS = [
   '#6c8ebf', // blue
@@ -189,7 +189,7 @@ function buildGraph(app, settings, overrideRoot) {
     prereqsOf.set(path, reqSet);
   }
 
-  // If no explicit root found, synthesize a virtual root containing all top-level notes
+  // If no explicit root found, synthesize a virtual root containing top-level branch notes
   if (!rootPath) {
     rootPath = VIRTUAL_ROOT;
     const topLevelAll = [];
@@ -342,9 +342,9 @@ function buildGraph(app, settings, overrideRoot) {
   };
 }
 
-// --- Interactive SVG Mind Map Renderer -------------------------------------
+// --- Interactive SVG Tree Map Renderer -------------------------------------
 
-class MindMapRenderer {
+class TreeMapRenderer {
   constructor(app, plugin, containerEl, options = {}) {
     this.app = app;
     this.plugin = plugin;
@@ -367,7 +367,7 @@ class MindMapRenderer {
     this.panStartX = 0;
     this.panStartY = 0;
     this.lastBounds = { minX: 0, minY: 0, maxX: 600, maxY: 400 };
-    this.markerId = 'kmm-arrow-' + Math.random().toString(36).slice(2, 9);
+    this.markerId = 'vtm-arrow-' + Math.random().toString(36).slice(2, 9);
 
     this.buildShell();
     this.refresh(true);
@@ -375,29 +375,29 @@ class MindMapRenderer {
 
   buildShell() {
     this.containerEl.empty();
-    this.wrapper = this.containerEl.createEl('div', { cls: 'kmm-wrapper' });
+    this.wrapper = this.containerEl.createEl('div', { cls: 'vtm-wrapper' });
 
-    const toolbar = this.wrapper.createEl('div', { cls: 'kmm-toolbar' });
-    const btnExpand = toolbar.createEl('button', { cls: 'kmm-btn', text: 'Expand all' });
-    const btnCollapse = toolbar.createEl('button', { cls: 'kmm-btn', text: 'Collapse' });
-    const btnFit = toolbar.createEl('button', { cls: 'kmm-btn', text: 'Fit' });
-    const btnZoomIn = toolbar.createEl('button', { cls: 'kmm-btn', text: '+' });
-    const btnZoomOut = toolbar.createEl('button', { cls: 'kmm-btn', text: '−' });
+    const toolbar = this.wrapper.createEl('div', { cls: 'vtm-toolbar' });
+    const btnExpand = toolbar.createEl('button', { cls: 'vtm-btn', text: 'Expand all' });
+    const btnCollapse = toolbar.createEl('button', { cls: 'vtm-btn', text: 'Collapse' });
+    const btnFit = toolbar.createEl('button', { cls: 'vtm-btn', text: 'Fit' });
+    const btnZoomIn = toolbar.createEl('button', { cls: 'vtm-btn', text: '+' });
+    const btnZoomOut = toolbar.createEl('button', { cls: 'vtm-btn', text: '−' });
 
-    const prereqLabel = toolbar.createEl('label', { cls: 'kmm-toggle' });
+    const prereqLabel = toolbar.createEl('label', { cls: 'vtm-toggle' });
     const prereqCheck = prereqLabel.createEl('input', { attr: { type: 'checkbox' } });
     prereqCheck.checked = this.showPrereqArrows;
-    prereqLabel.appendText(' Prereq arrows');
+    prereqLabel.appendText(' Prerequisite arrows');
 
     const searchInput = toolbar.createEl('input', {
-      cls: 'kmm-search',
-      attr: { type: 'search', placeholder: 'Find node...' },
+      cls: 'vtm-search',
+      attr: { type: 'search', placeholder: 'Find note...' },
     });
 
-    this.stage = this.wrapper.createEl('div', { cls: 'kmm-stage' });
+    this.stage = this.wrapper.createEl('div', { cls: 'vtm-stage' });
     if (this.height) this.stage.style.height = this.height;
 
-    this.svg = svgEl('svg', { class: 'kmm-svg', width: '100%', height: '100%' });
+    this.svg = svgEl('svg', { class: 'vtm-svg', width: '100%', height: '100%' });
     const defs = svgEl('defs');
     const marker = svgEl('marker', {
       id: this.markerId,
@@ -412,17 +412,17 @@ class MindMapRenderer {
     defs.appendChild(marker);
     this.svg.appendChild(defs);
 
-    this.viewportG = svgEl('g', { class: 'kmm-viewport' });
+    this.viewportG = svgEl('g', { class: 'vtm-viewport' });
     this.svg.appendChild(this.viewportG);
     this.stage.appendChild(this.svg);
 
     // Pan & Zoom
     this.svg.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.kmm-node-hit') || e.target.closest('.kmm-toggle-pill')) return;
+      if (e.target.closest('.vtm-node-hit') || e.target.closest('.vtm-toggle-pill')) return;
       this.isPanning = true;
       this.panStartX = e.clientX - this.tx;
       this.panStartY = e.clientY - this.ty;
-      this.svg.classList.add('kmm-panning');
+      this.svg.classList.add('vtm-panning');
       this.svg.setPointerCapture(e.pointerId);
     });
 
@@ -436,7 +436,7 @@ class MindMapRenderer {
     this.svg.addEventListener('pointerup', (e) => {
       if (!this.isPanning) return;
       this.isPanning = false;
-      this.svg.classList.remove('kmm-panning');
+      this.svg.classList.remove('vtm-panning');
       this.svg.releasePointerCapture(e.pointerId);
     });
 
@@ -649,9 +649,9 @@ class MindMapRenderer {
     this.lastBounds = { minX, minY, maxX, maxY };
 
     const nodeByPath = new Map(nodes.map((n) => [n.path, n]));
-    const edgesG = svgEl('g', { class: 'kmm-edges' });
-    const prereqsG = svgEl('g', { class: 'kmm-prereqs' });
-    const nodesG = svgEl('g', { class: 'kmm-nodes' });
+    const edgesG = svgEl('g', { class: 'vtm-edges' });
+    const prereqsG = svgEl('g', { class: 'vtm-prereqs' });
+    const nodesG = svgEl('g', { class: 'vtm-nodes' });
     this.viewportG.appendChild(edgesG);
     this.viewportG.appendChild(prereqsG);
     this.viewportG.appendChild(nodesG);
@@ -666,7 +666,7 @@ class MindMapRenderer {
       edgesG.appendChild(
         svgEl('path', {
           d: `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`,
-          class: 'kmm-edge',
+          class: 'vtm-edge',
           stroke: c.color,
         })
       );
@@ -692,7 +692,7 @@ class MindMapRenderer {
           prereqsG.appendChild(
             svgEl('path', {
               d: `M ${x1} ${y1} Q ${cx} ${cy}, ${x2} ${y2}`,
-              class: 'kmm-prereq-edge',
+              class: 'vtm-prereq-edge',
               'marker-end': `url(#${this.markerId})`,
             })
           );
@@ -701,26 +701,26 @@ class MindMapRenderer {
     }
 
     // 3. Nodes
-    const nodeEls = new Map();
+    const nodeElsByPath = new Map();
     const q = this.searchQuery.trim().toLowerCase();
 
     for (const n of nodes) {
       const isVirtual = n.path === VIRTUAL_ROOT;
       const isMatch = q && n.name.toLowerCase().includes(q);
       const cls = [
-        'kmm-node',
-        n.depth === 0 ? 'kmm-node-root' : '',
-        isVirtual ? 'kmm-node-virtual' : '',
-        isMatch ? 'kmm-node-match' : '',
+        'vtm-node',
+        n.depth === 0 ? 'vtm-node-root' : '',
+        isVirtual ? 'vtm-node-virtual' : '',
+        isMatch ? 'vtm-node-match' : '',
       ]
         .filter(Boolean)
         .join(' ');
 
       const g = svgEl('g', { class: cls, transform: `translate(${n.x}, ${n.y})` });
-      const hit = svgEl('g', { class: 'kmm-node-hit' });
+      const hit = svgEl('g', { class: 'vtm-node-hit' });
       hit.appendChild(
         svgEl('rect', {
-          class: 'kmm-card',
+          class: 'vtm-card',
           width: n.width,
           height: n.height,
           rx: n.depth === 0 ? 10 : 7,
@@ -730,7 +730,7 @@ class MindMapRenderer {
       );
 
       const text = svgEl('text', {
-        class: 'kmm-label',
+        class: 'vtm-label',
         x: n.width / 2,
         'text-anchor': 'middle',
       });
@@ -766,7 +766,7 @@ class MindMapRenderer {
         hit.addEventListener('mouseenter', (e) => {
           this.app.workspace.trigger('hover-link', {
             event: e,
-            source: 'knowledge-mind-map',
+            source: 'vault-tree-map',
             hoverParent: this.hoverParent,
             targetEl: hit,
             linktext: n.path,
@@ -774,8 +774,8 @@ class MindMapRenderer {
           });
           if (reqs) {
             for (const r of reqs) {
-              const rEl = nodeEls.get(r);
-              if (rEl) rEl.classList.add('kmm-node-prereq-hi');
+              const els = nodeElsByPath.get(r);
+              if (els) for (const el of els) el.classList.add('vtm-node-prereq-hi');
             }
           }
         });
@@ -783,8 +783,8 @@ class MindMapRenderer {
         hit.addEventListener('mouseleave', () => {
           if (reqs) {
             for (const r of reqs) {
-              const rEl = nodeEls.get(r);
-              if (rEl) rEl.classList.remove('kmm-node-prereq-hi');
+              const els = nodeElsByPath.get(r);
+              if (els) for (const el of els) el.classList.remove('vtm-node-prereq-hi');
             }
           }
         });
@@ -794,16 +794,16 @@ class MindMapRenderer {
 
       if (n.totalKids > 0) {
         const pill = svgEl('g', {
-          class: 'kmm-toggle-pill',
+          class: 'vtm-toggle-pill',
           transform: `translate(${n.width + 11}, ${n.height / 2})`,
         });
         const pillBg = svgEl('circle', {
           r: !n.isOpen && n.descCount >= 10 ? 11 : 9,
-          class: 'kmm-pill-bg',
+          class: 'vtm-pill-bg',
           stroke: n.color,
         });
         const pillTxt = svgEl('text', {
-          class: 'kmm-pill-txt',
+          class: 'vtm-pill-txt',
           x: 0,
           y: 0.5,
           'dominant-baseline': 'central',
@@ -823,7 +823,8 @@ class MindMapRenderer {
       }
 
       nodesG.appendChild(g);
-      nodeEls.set(n.path, g);
+      if (!nodeElsByPath.has(n.path)) nodeElsByPath.set(n.path, []);
+      nodeElsByPath.get(n.path).push(g);
     }
 
     if (shouldFit) {
@@ -836,7 +837,7 @@ class MindMapRenderer {
 
 // --- Native Obsidian ItemView (Full-Pane Tab) ------------------------------
 
-class MindMapView extends ItemView {
+class VaultTreeMapView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -849,8 +850,8 @@ class MindMapView extends ItemView {
   }
 
   getDisplayText() {
-    if (this.customRoot) return `Mind Map: ${this.customRoot}`;
-    return 'Knowledge Mind Map';
+    if (this.customRoot) return `Tree map: ${this.customRoot}`;
+    return 'Vault tree map';
   }
 
   getIcon() {
@@ -868,13 +869,13 @@ class MindMapView extends ItemView {
   }
 
   async onOpen() {
-    this.contentEl.addClass('kmm-view-container');
+    this.contentEl.addClass('vtm-view-container');
     this.renderView();
   }
 
   renderView() {
     if (!this.contentEl) return;
-    this.renderer = new MindMapRenderer(this.app, this.plugin, this.contentEl, {
+    this.renderer = new TreeMapRenderer(this.app, this.plugin, this.contentEl, {
       root: this.customRoot,
       hoverParent: this,
     });
@@ -891,7 +892,7 @@ class MindMapView extends ItemView {
 
 // --- Settings Tab ----------------------------------------------------------
 
-class KnowledgeMindMapSettingTab extends PluginSettingTab {
+class VaultTreeMapSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -900,11 +901,12 @@ class KnowledgeMindMapSettingTab extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.createEl('h2', { text: 'Knowledge Mind Map' });
+
+    new Setting(containerEl).setName('Hierarchy and ordering').setHeading();
 
     new Setting(containerEl)
-      .setName('Parent field(s)')
-      .setDesc('Frontmatter properties that define the parent of a note (comma-separated, e.g. parent, up).')
+      .setName('Parent fields')
+      .setDesc('Frontmatter properties that define a note’s parent (comma-separated, e.g. parent, up).')
       .addText((text) =>
         text
           .setPlaceholder('parent')
@@ -916,7 +918,7 @@ class KnowledgeMindMapSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName('Prerequisite field(s)')
+      .setName('Prerequisite fields')
       .setDesc('Frontmatter properties used to topologically order siblings (comma-separated, e.g. prerequisites, requires).')
       .addText((text) =>
         text
@@ -941,12 +943,14 @@ class KnowledgeMindMapSettingTab extends PluginSettingTab {
           })
       );
 
+    new Setting(containerEl).setName('Scope').setHeading();
+
     new Setting(containerEl)
       .setName('Default root note')
-      .setDesc('Note name or path to use as the mind-map root. Leave blank to show all top-level notes under a virtual root.')
+      .setDesc('Note name or path to use as the tree root. Leave blank to group top-level notes under a virtual vault root.')
       .addText((text) =>
         text
-          .setPlaceholder('Knowledge Mind Map')
+          .setPlaceholder('Leave blank for virtual root')
           .setValue(this.plugin.settings.rootNote || '')
           .onChange(async (value) => {
             this.plugin.settings.rootNote = value.trim();
@@ -969,10 +973,10 @@ class KnowledgeMindMapSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Exclude folders')
-      .setDesc('Folders to exclude from the mind map (comma-separated, e.g. notes/-archive, templates).')
+      .setDesc('Folders to exclude from the map (comma-separated, e.g. notes/-archive, templates).')
       .addText((text) =>
         text
-          .setPlaceholder('notes/-archive, notes/~navigational')
+          .setPlaceholder('notes/-archive, templates')
           .setValue((this.plugin.settings.excludeFolders || []).join(', '))
           .onChange(async (value) => {
             this.plugin.settings.excludeFolders = parseCsvList(value);
@@ -980,9 +984,11 @@ class KnowledgeMindMapSettingTab extends PluginSettingTab {
           })
       );
 
+    new Setting(containerEl).setName('Display').setHeading();
+
     new Setting(containerEl)
       .setName('Default expand depth')
-      .setDesc('Number of tree levels expanded when the mind map first opens.')
+      .setDesc('Number of tree levels expanded when the map first opens.')
       .addSlider((slider) =>
         slider
           .setLimits(1, 6, 1)
@@ -995,7 +1001,7 @@ class KnowledgeMindMapSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName('Line wrap width (characters)')
+      .setName('Line wrap width')
       .setDesc('Wrap long note titles across multiple lines after roughly this many characters.')
       .addSlider((slider) =>
         slider
@@ -1024,35 +1030,34 @@ class KnowledgeMindMapSettingTab extends PluginSettingTab {
 
 // --- Plugin Entry Point ----------------------------------------------------
 
-module.exports = class KnowledgeMindMapPlugin extends Plugin {
+module.exports = class VaultTreeMapPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
 
-    this.registerView(VIEW_TYPE, (leaf) => new MindMapView(leaf, this));
-    this.addSettingTab(new KnowledgeMindMapSettingTab(this.app, this));
+    this.registerView(VIEW_TYPE, (leaf) => new VaultTreeMapView(leaf, this));
+    this.addSettingTab(new VaultTreeMapSettingTab(this.app, this));
 
-    this.addRibbonIcon('git-fork', 'Open Knowledge Mind Map', () => this.openMindMap());
+    this.addRibbonIcon('git-fork', 'Open vault tree map', () => this.openTreeMap());
 
-    // Keeps the exact command ID so existing Cmd+Shift+M hotkey works immediately
     this.addCommand({
-      id: 'open-fullscreen',
-      name: 'Open Knowledge Mind Map',
-      callback: () => this.openMindMap(),
+      id: 'open-map',
+      name: 'Open map',
+      callback: () => this.openTreeMap(),
     });
 
     this.addCommand({
       id: 'open-current-subtree',
-      name: 'Open Mind Map for current note',
+      name: 'Open map for current note',
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         if (!file) return false;
-        if (!checking) this.openMindMap(file.basename);
+        if (!checking) this.openTreeMap(file.basename);
         return true;
       },
     });
 
-    // Optional markdown code block: ```mind-map
-    this.registerMarkdownCodeBlockProcessor('mind-map', (source, el, ctx) => {
+    // Inline code block: ```vault-tree-map
+    const handleCodeBlock = (source, el, ctx) => {
       const cfg = {};
       for (const line of source.split(/\r?\n/)) {
         const m = line.match(/^\s*([a-zA-Z]+)\s*:\s*(.+?)\s*$/);
@@ -1063,25 +1068,21 @@ module.exports = class KnowledgeMindMapPlugin extends Plugin {
         else if (key === 'expandDepth') cfg.expandDepth = Number(val);
         else if (key === 'height') cfg.height = val;
       }
-      new MindMapRenderer(this.app, this, el, {
+      new TreeMapRenderer(this.app, this, el, {
         root: cfg.root,
         expandDepth: cfg.expandDepth,
         height: cfg.height || '65vh',
         sourcePath: ctx.sourcePath,
       });
-    });
+    };
 
-    // Live-refresh open mind map tabs when frontmatter changes
+    this.registerMarkdownCodeBlockProcessor('vault-tree-map', handleCodeBlock);
+
+    // Live-refresh open map tabs when frontmatter changes
     this.refreshTimer = null;
-    this.registerEvent(
-      this.app.metadataCache.on('changed', () => this.scheduleRefresh())
-    );
-    this.registerEvent(
-      this.app.vault.on('rename', () => this.scheduleRefresh())
-    );
-    this.registerEvent(
-      this.app.vault.on('delete', () => this.scheduleRefresh())
-    );
+    this.registerEvent(this.app.metadataCache.on('changed', () => this.scheduleRefresh()));
+    this.registerEvent(this.app.vault.on('rename', () => this.scheduleRefresh()));
+    this.registerEvent(this.app.vault.on('delete', () => this.scheduleRefresh()));
   }
 
   onunload() {
@@ -1098,11 +1099,11 @@ module.exports = class KnowledgeMindMapPlugin extends Plugin {
 
   refreshAllViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-      if (leaf.view instanceof MindMapView) leaf.view.refresh();
+      if (leaf.view instanceof VaultTreeMapView) leaf.view.refresh();
     }
   }
 
-  async openMindMap(customRoot) {
+  async openTreeMap(customRoot) {
     const existing = this.app.workspace
       .getLeavesOfType(VIEW_TYPE)
       .find((leaf) => leaf.view?.customRoot === customRoot);
