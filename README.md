@@ -2,21 +2,33 @@
 
 An interactive, expandable mind map of your Obsidian vault's note hierarchy (`parent` / sub-notes) with automatic topological ordering by `prerequisites`.
 
-Unlike single-note Markdown mind mappers, **Vault Tree Map** visualizes the tree structure *across your entire vault* (or any folder/subtree) directly from YAML frontmatter — giving you a Notion-style notes-and-subnotes hierarchy without restricting free-form `[[wikilinks]]`.
+![Vault Tree Map overview](assets/vault-tree-map-overview.png)
 
-## Features
+Unlike single-note Markdown mind mappers that only parse headings inside one file, **Vault Tree Map** visualizes the tree structure *across your entire vault* (or any folder/subtree) directly from YAML frontmatter. It gives you a Notion-style notes-and-subnotes hierarchy while leaving inline `[[wikilinks]]` completely free to cross-link across disciplines.
 
-- **Configurable frontmatter fields:** choose which properties act as **parent** (supports single or multi-parent lists) and which act as **prerequisites**, plus an optional numeric tie-breaker (`order`).
-- **Topological ordering with LCA projection:** siblings under every node are ordered top-to-bottom by their prerequisite graph, including cycle-safe projection of dependencies between descendants.
-- **Native full-pane tab (`ItemView`):** opens as a dedicated Obsidian tab that keeps your tabs, split panes, and sidebars accessible, and live-refreshes when frontmatter changes.
-- **Interactive SVG canvas:**
-  - Click **`+N` / `−`** pills to expand or collapse any subtree in place.
-  - Full multi-line wrapped note titles (no truncation).
-  - Pan (drag), zoom (scroll wheel / `+` / `−`), `Fit`, `Expand all`, `Collapse`, live `Find note...` search, and an optional `Prerequisite arrows` overlay.
-  - Click a node to open it (`Cmd`/`Ctrl`-click for a new tab); hover to trigger Obsidian Page Preview and highlight visible prerequisites.
-- **Subtree & inline views:**
-  - Command **Open map for current note** opens a tab rooted at the active note.
-  - Embed a tree map inside any note using a `vault-tree-map` code block.
+## Key Features
+
+- **Configurable hierarchy & dependency fields:** choose which frontmatter properties act as **parent** (single or multi-parent YAML lists) and which act as **prerequisites**, plus an optional numeric tie-breaker (`order`).
+- **Topological ordering with LCA projection:** siblings under every node are automatically ordered top-to-bottom by their prerequisite graph, including cycle-safe projection of dependencies between descendants.
+- **Drag-and-drop reparenting:** drag any note card onto another node to update its `parent` frontmatter in place (with cycle prevention, multi-parent preservation, and auto-expand on drop).
+- **Status-based node boxes:** visually distinguish **`done`** (solid border + `✓`), **`to-review`** (dashed border + `◐`), and **`to-start`** (dotted border + `○`), with custom mapping from your own status values.
+- **Native full-pane tab (`ItemView`):** opens as a dedicated Obsidian tab that keeps your tabs, split panes, and sidebars intact, and live-refreshes when frontmatter changes.
+- **Desktop & mobile ready:** full pan & zoom on desktop (mouse drag + scroll wheel) and isolated multi-touch pan & two-finger pinch-to-zoom on iOS/mobile (no accidental sidebar swipes or pull-down command triggers).
+
+## Important Operations
+
+| Action | Desktop | Mobile (iOS / Android) |
+| :--- | :--- | :--- |
+| **Open full vault map** | Ribbon icon or command **Vault Tree Map: Open map** (bind a hotkey such as `Cmd+Shift+M`) | Ribbon icon or Command Palette |
+| **Open subtree for current note** | Command **Vault Tree Map: Open map for current note** | Command Palette |
+| **Expand / collapse a branch** | Click the **`+N` / `−`** pill on the right edge of a node | Tap **`+N` / `−`** |
+| **Open a note** | Click a node (`Cmd`/`Ctrl`-click for a new tab) | Tap a node |
+| **Preview & highlight prerequisites** | Hover over a node | — |
+| **Reparent a note (drag & drop)** | Drag a node card onto another node (`Esc` to cancel) | — |
+| **Context menu (Expand all / Collapse all / Open)** | Right-click any node or empty canvas | Tap and hold in place (`500ms`) |
+| **Pan & zoom** | Drag canvas / scroll wheel / `+`, `−`, `Fit` | 1-finger drag / 2-finger pinch-to-zoom |
+| **Search & jump** | Type in **Find note...** (auto-expands matching branches) | Type in **Find note...** |
+| **Prerequisite arrows** | Toggle **Prerequisite arrows** in the toolbar | Toggle **Prerequisite arrows** |
 
 ## Frontmatter Example
 
@@ -25,6 +37,8 @@ Unlike single-note Markdown mind mappers, **Vault Tree Map** visualizes the tree
 parent: "[[Calculus and Real Analysis]]"
 prerequisites:
   - "[[limit]]"
+status:
+  - to-review
 ---
 ```
 
@@ -40,6 +54,8 @@ parent:
 
 ## Inline Code Block
 
+You can also embed an interactive tree map inside any note:
+
 ````markdown
 ```vault-tree-map
 root: Math
@@ -48,9 +64,33 @@ height: 65vh
 ```
 ````
 
+## Settings Reference
+
+Open **Settings → Community plugins → Vault Tree Map**:
+
+### Hierarchy and ordering
+- **Parent fields:** comma-separated frontmatter keys defining a note's parent (default: `parent`; e.g. `parent, up`).
+- **Prerequisite fields:** comma-separated frontmatter keys used to topologically order siblings (default: `prerequisites`; e.g. `prerequisites, requires`).
+- **Tie-breaker order field:** optional numeric property to break ties when siblings have no prerequisite relationship (default: `order`).
+
+### Scope
+- **Default root note:** note name or path used as the root. Leave blank to automatically group top-level branch notes under a virtual vault root.
+- **Include folders:** restrict the map to specific folders (comma-separated; leave blank for the entire vault).
+- **Exclude folders:** folders to skip (comma-separated, e.g. `notes/-archive, templates`).
+
+### Display
+- **Default expand depth:** how many tree levels start expanded (`1`–`6`, default: `2`).
+- **Line wrap width:** approximate character width before wrapping long note titles across multiple lines (`16`–`60`, default: `30`).
+- **Show prerequisite arrows by default:** automatically draw dashed cross-branch prerequisite arrows when opening the map.
+
+### Status boxes
+- **Style boxes by note status:** toggle distinct border styles and badges for `done`, `to-review`, and `to-start`.
+- **Status property:** frontmatter key holding the note status (default: `status`, supports string or list).
+- **Done / To-review / To-start status values:** comma-separated custom values (case-insensitive) mapped into each of the three status tiers (defaults: `done, complete, completed` · `to-review, in-progress, review` · `to-start, todo, draft, stub`).
+
 ## Installation
 
-### Via BRAT (recommended)
+### Via BRAT (recommended before official listing)
 1. Install the **BRAT** community plugin in Obsidian.
 2. Open BRAT settings → **Add Beta plugin** and enter `PeihengLu/obsidian-vault-tree-map`.
 3. Enable **Vault Tree Map** in **Settings → Community plugins**.

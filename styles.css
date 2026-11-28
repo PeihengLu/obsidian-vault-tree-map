@@ -75,11 +75,15 @@
   background: var(--background-primary-alt, var(--background-secondary));
   overflow: hidden;
   user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  overscroll-behavior: contain;
 }
 
 .vtm-svg {
   display: block;
   cursor: grab;
+  touch-action: none;
 }
 
 .vtm-svg.vtm-panning {
@@ -173,4 +177,82 @@
   color: var(--text-muted);
   font-style: italic;
   padding: 16px;
+}
+
+/* Drag-and-drop reparenting */
+.vtm-svg.vtm-dragging-node {
+  cursor: grabbing;
+}
+
+.vtm-node-dragging {
+  opacity: 0.35;
+}
+
+.vtm-node-drop-valid .vtm-card {
+  stroke: var(--color-green, #2ea043) !important;
+  stroke-width: 3;
+  filter: drop-shadow(0 0 6px rgba(46, 160, 67, 0.45));
+}
+
+.vtm-node-drop-invalid .vtm-card {
+  stroke: var(--color-red, #e5534b) !important;
+  stroke-width: 3;
+  filter: drop-shadow(0 0 6px rgba(229, 83, 75, 0.45));
+}
+
+.vtm-drag-ghost {
+  pointer-events: none;
+}
+
+.vtm-drag-line {
+  fill: none;
+  stroke: var(--text-accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  stroke-opacity: 0.7;
+}
+
+.vtm-drag-card {
+  fill: var(--background-primary);
+  fill-opacity: 0.92;
+  stroke-width: 2;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.28));
+}
+
+/* Status-based box styles (done, to-review, to-start) */
+.vtm-status-badge {
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.vtm-status-done .vtm-card {
+  stroke-width: 1.9;
+}
+
+.vtm-status-done .vtm-status-badge {
+  fill: var(--color-green, #2ea043);
+}
+
+.vtm-status-to-review .vtm-card {
+  stroke-dasharray: 7 3;
+  stroke-width: 1.7;
+}
+
+.vtm-status-to-review .vtm-status-badge {
+  fill: var(--color-yellow, #d79b00);
+}
+
+.vtm-status-to-start .vtm-card {
+  stroke-dasharray: 2.5 3.5;
+  stroke-opacity: 0.7;
+  stroke-width: 1.4;
+}
+
+.vtm-status-to-start .vtm-label {
+  opacity: 0.72;
+}
+
+.vtm-status-to-start .vtm-status-badge {
+  fill: var(--text-faint);
 }

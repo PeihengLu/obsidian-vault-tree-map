@@ -1,6 +1,6 @@
 'use strict';
 
-const { Plugin, ItemView, PluginSettingTab, Setting } = require('obsidian');
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu } = require('obsidian');
 
 const VIEW_TYPE = 'vault-tree-map-view';
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -25,6 +25,11 @@ const DEFAULT_SETTINGS = {
   expandDepth: 2,
   maxCharsPerLine: 30,
   showPrereqArrowsByDefault: false,
+  enableStatusBoxes: true,
+  statusField: 'status',
+  statusDoneValues: ['done', 'complete', 'completed'],
+  statusReviewValues: ['to-review', 'in-progress', 'review'],
+  statusStartValues: ['to-start', 'todo', 'draft', 'stub'],
 };
 
 // --- Utilities -------------------------------------------------------------
@@ -80,6 +85,25 @@ function getNumericField(fm, fieldName) {
   return Infinity;
 }
 
+function resolveNoteStatus(fm, settings) {
+  if (!fm || !settings.enableStatusBoxes || !settings.statusField) return null;
+  const vals = getFrontmatterValues(fm, [settings.statusField]).map((v) =>
+    String(v || '').trim().toLowerCase()
+  );
+  if (vals.length === 0) return null;
+
+  const doneSet = new Set((settings.statusDoneValues || []).map((s) => s.toLowerCase()));
+  const reviewSet = new Set((settings.statusReviewValues || []).map((s) => s.toLowerCase()));
+  const startSet = new Set((settings.statusStartValues || []).map((s) => s.toLowerCase()));
+
+  for (const v of vals) {
+    if (doneSet.has(v)) return 'done';
+    if (reviewSet.has(v)) return 'to-review';
+    if (startSet.has(v)) return 'to-start';
+  }
+  return null;
+}
+
 function normalizeFolder(folder) {
   return String(folder || '').replace(/^\/+|\/+$/g, '');
 }
@@ -128,6 +152,7 @@ function buildGraph(app, settings, overrideRoot) {
 
   const fileByPath = new Map();
   const orderByPath = new Map();
+  const statusByPath = new Map();
   const childrenOf = new Map();
   const parentsOf = new Map();
   const prereqsOf = new Map();
@@ -165,6 +190,7 @@ function buildGraph(app, settings, overrideRoot) {
   for (const [path, file] of fileByPath.entries()) {
     const fm = app.metadataCache.getFileCache(file)?.frontmatter;
     orderByPath.set(path, getNumericField(fm, settings.orderField));
+    statusByPath.set(path, resolveNoteStatus(fm, settings));
 
     const parentVals = getFrontmatterValues(fm, settings.parentFields);
     for (const raw of parentVals) {
@@ -337,6 +363,7 @@ function buildGraph(app, settings, overrideRoot) {
     rootPath,
     displayName,
     prereqsOf,
+    statusByPath,
     getDescendants,
     getSortedChildren,
   };
@@ -366,6 +393,9 @@ class TreeMapRenderer {
     this.isPanning = false;
     this.panStartX = 0;
     this.panStartY = 0;
+    this.dragState = null;
+    this.suppressNextClick = false;
+    this.renderedNodes = [];
     this.lastBounds = { minX: 0, minY: 0, maxX: 600, maxY: 400 };
     this.markerId = 'vtm-arrow-' + Math.random().toString(36).slice(2, 9);
 
@@ -416,9 +446,57 @@ class TreeMapRenderer {
     this.svg.appendChild(this.viewportG);
     this.stage.appendChild(this.svg);
 
-    // Pan & Zoom
+    // Pan & Zoom (mouse / pen via Pointer Events) + Node Drag-and-Drop Reparenting
+    const toWorld = (clientX, clientY) => {
+      const rect = this.svg.getBoundingClientRect();
+      return {
+        x: (clientX - rect.left - this.tx) / this.scale,
+        y: (clientY - rect.top - this.ty) / this.scale,
+      };
+    };
+
+    const clearDropHighlights = () => {
+      this.viewportG
+        .querySelectorAll('.vtm-node-drop-valid, .vtm-node-drop-invalid, .vtm-node-dragging')
+        .forEach((el) =>
+          el.classList.remove('vtm-node-drop-valid', 'vtm-node-drop-invalid', 'vtm-node-dragging')
+        );
+    };
+
+    const cancelNodeDrag = () => {
+      if (!this.dragState) return;
+      if (this.dragState.ghostG) this.dragState.ghostG.remove();
+      clearDropHighlights();
+      this.svg.classList.remove('vtm-dragging-node');
+      this.dragState = null;
+      document.removeEventListener('keydown', onDragEsc);
+    };
+
+    const onDragEsc = (e) => {
+      if (e.key === 'Escape') cancelNodeDrag();
+    };
+
     this.svg.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.vtm-node-hit') || e.target.closest('.vtm-toggle-pill')) return;
+      if (e.pointerType === 'touch' || e.button !== 0) return;
+      if (e.target.closest('.vtm-toggle-pill')) return;
+      const hitEl = e.target.closest('.vtm-node-hit');
+      if (hitEl) {
+        const node = hitEl._vtmNode;
+        if (!node || node.depth === 0 || node.path === VIRTUAL_ROOT) return;
+        this.dragState = {
+          node,
+          sourceG: hitEl.closest('.vtm-node'),
+          pointerId: e.pointerId,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          active: false,
+          ghostG: null,
+          dropTarget: null,
+          dropValid: false,
+          descendants: this.graph.getDescendants(node.path),
+        };
+        return;
+      }
       this.isPanning = true;
       this.panStartX = e.clientX - this.tx;
       this.panStartY = e.clientY - this.ty;
@@ -427,6 +505,92 @@ class TreeMapRenderer {
     });
 
     this.svg.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      if (this.dragState) {
+        const ds = this.dragState;
+        if (!ds.active) {
+          if (Math.hypot(e.clientX - ds.startClientX, e.clientY - ds.startClientY) <= 8) return;
+          ds.active = true;
+          this.suppressNextClick = true;
+          try {
+            this.svg.setPointerCapture(ds.pointerId);
+          } catch (_) {}
+          this.svg.classList.add('vtm-dragging-node');
+          if (ds.sourceG) ds.sourceG.classList.add('vtm-node-dragging');
+          document.addEventListener('keydown', onDragEsc);
+
+          const ghostG = svgEl('g', { class: 'vtm-drag-ghost' });
+          const ghostLine = svgEl('path', { class: 'vtm-drag-line' });
+          const ghostRect = svgEl('rect', {
+            class: 'vtm-drag-card',
+            width: ds.node.width,
+            height: ds.node.height,
+            rx: 7,
+            ry: 7,
+            stroke: ds.node.color,
+          });
+          const ghostTxt = svgEl('text', {
+            class: 'vtm-label',
+            x: ds.node.width / 2,
+            y: ds.node.height / 2,
+            'dominant-baseline': 'central',
+            'text-anchor': 'middle',
+          });
+          ghostTxt.textContent = ds.node.lines[0] + (ds.node.lines.length > 1 ? '…' : '');
+          const cardG = svgEl('g', { class: 'vtm-drag-card-g' });
+          cardG.appendChild(ghostRect);
+          cardG.appendChild(ghostTxt);
+          ghostG.appendChild(ghostLine);
+          ghostG.appendChild(cardG);
+          this.viewportG.appendChild(ghostG);
+          ds.ghostG = ghostG;
+          ds.ghostLine = ghostLine;
+          ds.cardG = cardG;
+        }
+
+        const w = toWorld(e.clientX, e.clientY);
+        const gx = w.x - ds.node.width / 2;
+        const gy = w.y - ds.node.height / 2;
+        ds.cardG.setAttribute('transform', `translate(${gx}, ${gy})`);
+        const sx = ds.node.x + ds.node.width / 2;
+        const sy = ds.node.y + ds.node.height / 2;
+        ds.ghostLine.setAttribute('d', `M ${sx} ${sy} L ${w.x} ${w.y}`);
+
+        // Hit-test visible nodes in world coordinates
+        this.viewportG
+          .querySelectorAll('.vtm-node-drop-valid, .vtm-node-drop-invalid')
+          .forEach((el) => el.classList.remove('vtm-node-drop-valid', 'vtm-node-drop-invalid'));
+
+        let hitNode = null;
+        for (let i = this.renderedNodes.length - 1; i >= 0; i--) {
+          const cand = this.renderedNodes[i];
+          if (
+            w.x >= cand.x &&
+            w.x <= cand.x + cand.width &&
+            w.y >= cand.y &&
+            w.y <= cand.y + cand.height
+          ) {
+            hitNode = cand;
+            break;
+          }
+        }
+
+        if (hitNode && hitNode.path !== ds.node.path) {
+          const isCycle = ds.descendants.has(hitNode.path);
+          const isSameParent = hitNode.path === ds.node.parentPath;
+          const valid = !isCycle && !isSameParent;
+          ds.dropTarget = hitNode;
+          ds.dropValid = valid;
+          if (hitNode._el) {
+            hitNode._el.classList.add(valid ? 'vtm-node-drop-valid' : 'vtm-node-drop-invalid');
+          }
+        } else {
+          ds.dropTarget = null;
+          ds.dropValid = false;
+        }
+        return;
+      }
+
       if (!this.isPanning) return;
       this.tx = e.clientX - this.panStartX;
       this.ty = e.clientY - this.panStartY;
@@ -434,11 +598,220 @@ class TreeMapRenderer {
     });
 
     this.svg.addEventListener('pointerup', (e) => {
+      if (e.pointerType === 'touch') return;
+      if (this.dragState) {
+        const ds = this.dragState;
+        try {
+          this.svg.releasePointerCapture(ds.pointerId);
+        } catch (_) {}
+        const wasActive = ds.active;
+        const dropTarget = ds.dropTarget;
+        const dropValid = ds.dropValid;
+        const draggedNode = ds.node;
+        cancelNodeDrag();
+        if (wasActive) {
+          this.suppressNextClick = true;
+          window.setTimeout(() => {
+            this.suppressNextClick = false;
+          }, 180);
+          if (dropTarget && dropValid) {
+            this.reparentNote(draggedNode.path, draggedNode.parentPath, dropTarget.path);
+          }
+        }
+        return;
+      }
       if (!this.isPanning) return;
       this.isPanning = false;
       this.svg.classList.remove('vtm-panning');
       this.svg.releasePointerCapture(e.pointerId);
     });
+
+    this.svg.addEventListener('pointercancel', () => {
+      cancelNodeDrag();
+      if (this.isPanning) {
+        this.isPanning = false;
+        this.svg.classList.remove('vtm-panning');
+      }
+    });
+
+    // Touch Pan, Pinch-to-Zoom & Tap-and-Hold Context Menu (isolated from Obsidian Mobile gestures)
+    let touchMode = 'none'; // 'none' | 'pending' | 'pan' | 'pinch'
+    let touchOriginX = 0;
+    let touchOriginY = 0;
+    let touchPanStartX = 0;
+    let touchPanStartY = 0;
+    let longPressTimer = null;
+    let longPressTargetNode = null;
+    let pinchDist0 = 1;
+    let pinchScale0 = 1;
+    let pinchWorldX = 0;
+    let pinchWorldY = 0;
+
+    const clearLongPress = () => {
+      if (longPressTimer) {
+        window.clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      longPressTargetNode = null;
+    };
+
+    const getTouchMetrics = (touches) => {
+      const rect = this.svg.getBoundingClientRect();
+      const x1 = touches[0].clientX - rect.left;
+      const y1 = touches[0].clientY - rect.top;
+      const x2 = touches[1].clientX - rect.left;
+      const y2 = touches[1].clientY - rect.top;
+      return {
+        dist: Math.hypot(x2 - x1, y2 - y1) || 1,
+        midX: (x1 + x2) / 2,
+        midY: (y1 + y2) / 2,
+      };
+    };
+
+    const startPinch = (touches) => {
+      clearLongPress();
+      const m = getTouchMetrics(touches);
+      touchMode = 'pinch';
+      pinchDist0 = m.dist;
+      pinchScale0 = this.scale;
+      pinchWorldX = (m.midX - this.tx) / this.scale;
+      pinchWorldY = (m.midY - this.ty) / this.scale;
+    };
+
+    this.stage.addEventListener(
+      'touchstart',
+      (e) => {
+        e.stopPropagation();
+        clearLongPress();
+        if (e.touches.length === 1) {
+          const t = e.touches[0];
+          const hitEl = e.target.closest('.vtm-node-hit');
+          const onPill = Boolean(e.target.closest('.vtm-toggle-pill'));
+          touchOriginX = t.clientX;
+          touchOriginY = t.clientY;
+          touchPanStartX = t.clientX - this.tx;
+          touchPanStartY = t.clientY - this.ty;
+          longPressTargetNode = hitEl ? hitEl._vtmNode || null : null;
+
+          if (!onPill) {
+            longPressTimer = window.setTimeout(() => {
+              longPressTimer = null;
+              touchMode = 'none';
+              this.suppressNextClick = true;
+              window.setTimeout(() => {
+                this.suppressNextClick = false;
+              }, 350);
+              if (longPressTargetNode) {
+                this.showNodeMenu(longPressTargetNode, touchOriginX, touchOriginY);
+              } else {
+                this.showCanvasMenu(touchOriginX, touchOriginY);
+              }
+            }, 500);
+          }
+
+          if (hitEl || onPill) {
+            // Allow tap to fire click unless the finger drags > 6px
+            touchMode = 'pending';
+          } else {
+            touchMode = 'pan';
+            e.preventDefault();
+          }
+        } else if (e.touches.length >= 2) {
+          e.preventDefault();
+          startPinch(e.touches);
+        }
+      },
+      { passive: false }
+    );
+
+    this.stage.addEventListener(
+      'touchmove',
+      (e) => {
+        e.stopPropagation();
+        if (e.touches.length >= 2) {
+          clearLongPress();
+          e.preventDefault();
+          if (touchMode !== 'pinch') {
+            startPinch(e.touches);
+            return;
+          }
+          const m = getTouchMetrics(e.touches);
+          const nextScale = Math.min(2.5, Math.max(0.2, pinchScale0 * (m.dist / pinchDist0)));
+          this.scale = nextScale;
+          this.tx = m.midX - pinchWorldX * nextScale;
+          this.ty = m.midY - pinchWorldY * nextScale;
+          this.applyTransform();
+          return;
+        }
+
+        if (e.touches.length === 1) {
+          const t = e.touches[0];
+          if (Math.hypot(t.clientX - touchOriginX, t.clientY - touchOriginY) > 6) {
+            clearLongPress();
+          }
+          if (touchMode === 'pending') {
+            if (Math.hypot(t.clientX - touchOriginX, t.clientY - touchOriginY) > 6) {
+              touchMode = 'pan';
+              this.suppressNextClick = true;
+            } else {
+              return;
+            }
+          }
+          if (touchMode === 'pan') {
+            e.preventDefault();
+            this.tx = t.clientX - touchPanStartX;
+            this.ty = t.clientY - touchPanStartY;
+            this.applyTransform();
+          }
+        }
+      },
+      { passive: false }
+    );
+
+    const endTouch = (e) => {
+      e.stopPropagation();
+      clearLongPress();
+      if (touchMode === 'pan' || touchMode === 'pinch') {
+        this.suppressNextClick = true;
+        window.setTimeout(() => {
+          this.suppressNextClick = false;
+        }, 250);
+      }
+      if (e.touches.length === 1) {
+        // Smooth transition when lifting one finger after a pinch
+        const t = e.touches[0];
+        touchMode = 'pan';
+        touchPanStartX = t.clientX - this.tx;
+        touchPanStartY = t.clientY - this.ty;
+      } else if (e.touches.length >= 2) {
+        startPinch(e.touches);
+      } else {
+        touchMode = 'none';
+      }
+    };
+
+    this.stage.addEventListener('touchend', endTouch, { passive: false });
+    this.stage.addEventListener('touchcancel', endTouch, { passive: false });
+    this.stage.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const hitEl = e.target.closest('.vtm-node-hit');
+      if (hitEl && hitEl._vtmNode) {
+        this.showNodeMenu(hitEl._vtmNode, e.clientX, e.clientY);
+      } else {
+        this.showCanvasMenu(e.clientX, e.clientY);
+      }
+    });
+    this.stage.addEventListener(
+      'click',
+      (e) => {
+        if (this.suppressNextClick) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      true
+    );
 
     this.svg.addEventListener(
       'wheel',
@@ -489,6 +862,81 @@ class TreeMapRenderer {
     });
   }
 
+  async reparentNote(childPath, oldParentPath, newParentPath) {
+    const file = this.app.vault.getAbstractFileByPath(childPath);
+    if (!file) return;
+
+    const parentFields =
+      this.plugin.settings.parentFields && this.plugin.settings.parentFields.length > 0
+        ? this.plugin.settings.parentFields
+        : ['parent'];
+    const wantedLower = new Set(parentFields.map((f) => f.toLowerCase()));
+
+    const resolveLink = (raw) => {
+      const target = extractLinkTarget(raw);
+      if (!target) return null;
+      const dest = this.app.metadataCache.getFirstLinkpathDest(target, childPath);
+      return dest ? dest.path : null;
+    };
+
+    const newParentName =
+      newParentPath === VIRTUAL_ROOT ? null : this.graph.displayName(newParentPath);
+    const newParentLink = newParentName ? `[[${newParentName}]]` : null;
+
+    await this.app.fileManager.processFrontMatter(file, (fm) => {
+      // Find the existing parent key matching oldParentPath, or fall back to first configured key
+      let targetKey = null;
+      for (const key of Object.keys(fm)) {
+        if (!wantedLower.has(key.toLowerCase())) continue;
+        if (!targetKey) targetKey = key;
+        const vals = toArray(fm[key]);
+        if (vals.some((v) => resolveLink(v) === oldParentPath)) {
+          targetKey = key;
+          break;
+        }
+      }
+      if (!targetKey) targetKey = parentFields[0];
+
+      const current = fm[targetKey];
+      if (Array.isArray(current)) {
+        const updated = [];
+        let replaced = false;
+        for (const item of current) {
+          const resolved = resolveLink(item);
+          if (!replaced && resolved === oldParentPath) {
+            replaced = true;
+            if (newParentLink) updated.push(newParentLink);
+          } else {
+            updated.push(item);
+          }
+        }
+        if (!replaced && newParentLink) updated.push(newParentLink);
+        // Deduplicate by resolved path
+        const seen = new Set();
+        const deduped = updated.filter((item) => {
+          const k = resolveLink(item) || String(item);
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+        if (deduped.length === 0) delete fm[targetKey];
+        else if (deduped.length === 1) fm[targetKey] = deduped[0];
+        else fm[targetKey] = deduped;
+      } else {
+        if (newParentLink) fm[targetKey] = newParentLink;
+        else delete fm[targetKey];
+      }
+    });
+
+    if (newParentPath !== VIRTUAL_ROOT) this.expanded.add(newParentPath);
+    const childName = this.graph.displayName(childPath);
+    new Notice(
+      newParentName
+        ? `Moved "${childName}" under "${newParentName}"`
+        : `Moved "${childName}" to top level`
+    );
+  }
+
   refresh(shouldFit = false) {
     this.graph = buildGraph(this.app, this.plugin.settings, this.overrideRoot);
     if (!this.initialized) {
@@ -516,6 +964,96 @@ class TreeMapRenderer {
       for (const c of kids) this.expandAll(c, stack);
       stack.delete(path);
     }
+  }
+
+  collapseAll(path, stack = new Set()) {
+    if (stack.has(path)) return;
+    this.expanded.delete(path);
+    stack.add(path);
+    for (const c of this.graph.getSortedChildren(path)) this.collapseAll(c, stack);
+    stack.delete(path);
+  }
+
+  showNodeMenu(node, x, y) {
+    const menu = new Menu();
+
+    if (node.totalKids > 0) {
+      menu.addItem((item) =>
+        item
+          .setTitle('Expand all sub-notes')
+          .setIcon('chevrons-right')
+          .onClick(() => {
+            this.expandAll(node.path);
+            this.render(false);
+          })
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle('Collapse all sub-notes')
+          .setIcon('chevrons-left')
+          .onClick(() => {
+            this.collapseAll(node.path);
+            this.render(false);
+          })
+      );
+    }
+
+    if (node.path !== VIRTUAL_ROOT) {
+      if (node.totalKids > 0) menu.addSeparator();
+      menu.addItem((item) =>
+        item
+          .setTitle('Open note')
+          .setIcon('file-text')
+          .onClick(() => this.app.workspace.openLinkText(node.path, this.sourcePath, false))
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle('Open in new tab')
+          .setIcon('file-plus')
+          .onClick(() => this.app.workspace.openLinkText(node.path, this.sourcePath, true))
+      );
+      if (node.totalKids > 0) {
+        menu.addItem((item) =>
+          item
+            .setTitle('Open subtree in new map')
+            .setIcon('git-fork')
+            .onClick(() => this.plugin.openTreeMap(node.name))
+        );
+      }
+    }
+
+    menu.showAtPosition({ x, y });
+  }
+
+  showCanvasMenu(x, y) {
+    const menu = new Menu();
+    menu.addItem((item) =>
+      item
+        .setTitle('Expand all')
+        .setIcon('chevrons-right')
+        .onClick(() => {
+          this.expandAll(this.graph.rootPath);
+          this.render(true);
+        })
+    );
+    menu.addItem((item) =>
+      item
+        .setTitle('Collapse all')
+        .setIcon('chevrons-left')
+        .onClick(() => {
+          this.expanded.clear();
+          this.expanded.add(this.graph.rootPath);
+          this.render(true);
+        })
+    );
+    menu.addSeparator();
+    menu.addItem((item) =>
+      item
+        .setTitle('Fit to view')
+        .setIcon('maximize-2')
+        .onClick(() => this.fitToView())
+    );
+    menu.showAtPosition({ x, y });
   }
 
   expandAncestorsOfMatches(path, q, stack = new Set()) {
@@ -559,18 +1097,22 @@ class TreeMapRenderer {
     const CHAR_W = 7.2;
     const maxChars = this.plugin.settings.maxCharsPerLine || 30;
 
-    const buildVisibleTree = (path, depth, branchColor, stack = new Set()) => {
+    const buildVisibleTree = (path, depth, branchColor, parentPath = null, stack = new Set()) => {
       const name = this.graph.displayName(path);
       const allKids = stack.has(path) ? [] : this.graph.getSortedChildren(path);
       const isOpen = this.expanded.has(path);
+      const status = depth > 0 ? this.graph.statusByPath.get(path) || null : null;
       const lines = wrapLabel(name, maxChars);
       const maxLen = Math.max(...lines.map((l) => l.length));
-      const width = Math.max(88, Math.round(maxLen * CHAR_W + (depth === 0 ? 36 : 26)));
+      const statusPad = status ? 18 : 0;
+      const width = Math.max(88, Math.round(maxLen * CHAR_W + (depth === 0 ? 36 : 26) + statusPad));
       const height = Math.max(32, lines.length * LINE_H + V_PAD);
 
       const node = {
         path,
+        parentPath,
         name,
+        status,
         lines,
         depth,
         width,
@@ -588,14 +1130,14 @@ class TreeMapRenderer {
         stack.add(path);
         allKids.forEach((childPath, idx) => {
           const cColor = depth === 0 ? BRANCH_COLORS[idx % BRANCH_COLORS.length] : branchColor;
-          node.children.push(buildVisibleTree(childPath, depth + 1, cColor, stack));
+          node.children.push(buildVisibleTree(childPath, depth + 1, cColor, path, stack));
         });
         stack.delete(path);
       }
       return node;
     };
 
-    const tree = buildVisibleTree(this.graph.rootPath, 0, 'var(--interactive-accent)');
+    const tree = buildVisibleTree(this.graph.rootPath, 0, 'var(--interactive-accent)', null);
 
     let nextLeafY = 0;
     const shiftSubtree = (node, dy) => {
@@ -646,6 +1188,7 @@ class TreeMapRenderer {
       }
     };
     collect(tree);
+    this.renderedNodes = nodes;
     this.lastBounds = { minX, minY, maxX, maxY };
 
     const nodeByPath = new Map(nodes.map((n) => [n.path, n]));
@@ -712,12 +1255,15 @@ class TreeMapRenderer {
         n.depth === 0 ? 'vtm-node-root' : '',
         isVirtual ? 'vtm-node-virtual' : '',
         isMatch ? 'vtm-node-match' : '',
+        n.status ? `vtm-status-${n.status}` : '',
       ]
         .filter(Boolean)
         .join(' ');
 
       const g = svgEl('g', { class: cls, transform: `translate(${n.x}, ${n.y})` });
+      n._el = g;
       const hit = svgEl('g', { class: 'vtm-node-hit' });
+      hit._vtmNode = n;
       hit.appendChild(
         svgEl('rect', {
           class: 'vtm-card',
@@ -729,15 +1275,29 @@ class TreeMapRenderer {
         })
       );
 
+      if (n.status) {
+        const badgeChar = n.status === 'done' ? '✓' : n.status === 'to-review' ? '◐' : '○';
+        const badge = svgEl('text', {
+          class: 'vtm-status-badge',
+          x: 12,
+          y: n.height / 2,
+          'dominant-baseline': 'central',
+          'text-anchor': 'middle',
+        });
+        badge.textContent = badgeChar;
+        hit.appendChild(badge);
+      }
+
+      const textCenterX = n.status ? (n.width + 14) / 2 : n.width / 2;
       const text = svgEl('text', {
         class: 'vtm-label',
-        x: n.width / 2,
+        x: textCenterX,
         'text-anchor': 'middle',
       });
       const firstLineY = n.height / 2 - ((n.lines.length - 1) * LINE_H) / 2;
       n.lines.forEach((line, idx) => {
         const tspan = svgEl('tspan', {
-          x: n.width / 2,
+          x: textCenterX,
           y: firstLineY + idx * LINE_H,
           'dominant-baseline': 'central',
         });
@@ -753,8 +1313,10 @@ class TreeMapRenderer {
             .sort()
         : [];
       const titleEl = svgEl('title');
-      titleEl.textContent =
-        reqNames.length > 0 ? `${n.name}\nPrerequisites: ${reqNames.join(', ')}` : n.name;
+      const tipLines = [n.name];
+      if (n.status) tipLines.push(`Status: ${n.status}`);
+      if (reqNames.length > 0) tipLines.push(`Prerequisites: ${reqNames.join(', ')}`);
+      titleEl.textContent = tipLines.join('\n');
       hit.appendChild(titleEl);
 
       if (!isVirtual) {
@@ -1022,6 +1584,72 @@ class VaultTreeMapSettingTab extends PluginSettingTab {
           .setValue(Boolean(this.plugin.settings.showPrereqArrowsByDefault))
           .onChange(async (value) => {
             this.plugin.settings.showPrereqArrowsByDefault = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl).setName('Status boxes').setHeading();
+
+    new Setting(containerEl)
+      .setName('Style boxes by note status')
+      .setDesc('Use distinct box styles and badges for done, to-review, and to-start notes.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(Boolean(this.plugin.settings.enableStatusBoxes))
+          .onChange(async (value) => {
+            this.plugin.settings.enableStatusBoxes = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Status property')
+      .setDesc('Frontmatter property containing the note status (string or list).')
+      .addText((text) =>
+        text
+          .setPlaceholder('status')
+          .setValue(this.plugin.settings.statusField || '')
+          .onChange(async (value) => {
+            this.plugin.settings.statusField = value.trim();
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Done status values')
+      .setDesc('Custom status values mapped to "done" (comma-separated, case-insensitive).')
+      .addText((text) =>
+        text
+          .setPlaceholder('done, complete, completed')
+          .setValue((this.plugin.settings.statusDoneValues || []).join(', '))
+          .onChange(async (value) => {
+            this.plugin.settings.statusDoneValues = parseCsvList(value);
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('To-review status values')
+      .setDesc('Custom status values mapped to "to-review" (comma-separated, case-insensitive).')
+      .addText((text) =>
+        text
+          .setPlaceholder('to-review, in-progress, review')
+          .setValue((this.plugin.settings.statusReviewValues || []).join(', '))
+          .onChange(async (value) => {
+            this.plugin.settings.statusReviewValues = parseCsvList(value);
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('To-start status values')
+      .setDesc('Custom status values mapped to "to-start" (comma-separated, case-insensitive).')
+      .addText((text) =>
+        text
+          .setPlaceholder('to-start, todo, draft, stub')
+          .setValue((this.plugin.settings.statusStartValues || []).join(', '))
+          .onChange(async (value) => {
+            this.plugin.settings.statusStartValues = parseCsvList(value);
             await this.plugin.saveSettings();
           })
       );
