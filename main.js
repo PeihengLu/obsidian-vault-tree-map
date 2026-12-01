@@ -1,6 +1,6 @@
 'use strict';
 
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu } = require('obsidian');
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, FuzzySuggestModal } = require('obsidian');
 
 const VIEW_TYPE = 'vault-tree-map-view';
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -142,6 +142,29 @@ function wrapLabel(str, maxChars) {
   }
   if (cur) lines.push(cur);
   return lines;
+}
+
+// --- Reparent Fuzzy Picker Modal -------------------------------------------
+
+class ReparentPickerModal extends FuzzySuggestModal {
+  constructor(app, items, onChoose) {
+    super(app);
+    this.items = items;
+    this.onChoose = onChoose;
+    this.setPlaceholder('Choose new parent note...');
+  }
+
+  getItems() {
+    return this.items;
+  }
+
+  getItemText(item) {
+    return item.name;
+  }
+
+  onChooseItem(item) {
+    this.onChoose(item.path);
+  }
 }
 
 // --- Graph Construction & Topological Sorting ------------------------------
@@ -359,11 +382,31 @@ function buildGraph(app, settings, overrideRoot) {
     return ordered;
   };
 
+  // Compute unfiled notes (not reachable from rootPath)
+  const reachable = new Set();
+  const rQueue = [rootPath];
+  while (rQueue.length > 0) {
+    const cur = rQueue.shift();
+    if (reachable.has(cur)) continue;
+    reachable.add(cur);
+    const kids = childrenOf.get(cur);
+    if (kids) for (const k of kids) rQueue.push(k);
+  }
+  const unfiledPaths = [];
+  for (const path of fileByPath.keys()) {
+    if (!reachable.has(path)) unfiledPaths.push(path);
+  }
+  unfiledPaths.sort((a, b) =>
+    displayName(a).toLowerCase().localeCompare(displayName(b).toLowerCase())
+  );
+
   return {
     rootPath,
+    fileByPath,
     displayName,
     prereqsOf,
     statusByPath,
+    unfiledPaths,
     getDescendants,
     getSortedChildren,
   };
@@ -385,6 +428,8 @@ class TreeMapRenderer {
     this.expanded = new Set();
     this.initialized = false;
     this.searchQuery = '';
+    this.categorizeOpen = Boolean(options.categorize);
+    this.categorizeFilter = '';
     this.showPrereqArrows = Boolean(plugin.settings.showPrereqArrowsByDefault);
 
     this.tx = 40;
@@ -414,6 +459,13 @@ class TreeMapRenderer {
     const btnZoomIn = toolbar.createEl('button', { cls: 'vtm-btn', text: '+' });
     const btnZoomOut = toolbar.createEl('button', { cls: 'vtm-btn', text: '−' });
 
+    this.btnCategorize = toolbar.createEl('button', { cls: 'vtm-btn', text: 'Categorize' });
+
+    let btnFullscreen = null;
+    if (this.height) {
+      btnFullscreen = toolbar.createEl('button', { cls: 'vtm-btn', text: '⛶ Fullscreen' });
+    }
+
     const prereqLabel = toolbar.createEl('label', { cls: 'vtm-toggle' });
     const prereqCheck = prereqLabel.createEl('input', { attr: { type: 'checkbox' } });
     prereqCheck.checked = this.showPrereqArrows;
@@ -424,8 +476,86 @@ class TreeMapRenderer {
       attr: { type: 'search', placeholder: 'Find note...' },
     });
 
-    this.stage = this.wrapper.createEl('div', { cls: 'vtm-stage' });
-    if (this.height) this.stage.style.height = this.height;
+    this.bodyEl = this.wrapper.createEl('div', { cls: 'vtm-body' });
+
+    // Categorize drawer for dragging unfiled notes onto tree nodes
+    this.catPanel = this.bodyEl.createEl('div', { cls: 'vtm-cat-panel' });
+    const catHeader = this.catPanel.createEl('div', { cls: 'vtm-cat-header' });
+    this.catTitleEl = catHeader.createEl('span', { cls: 'vtm-cat-title', text: 'Uncategorized' });
+    const catCloseBtn = catHeader.createEl('button', { cls: 'vtm-cat-close', text: '×' });
+    const catFilterInput = this.catPanel.createEl('input', {
+      cls: 'vtm-cat-filter',
+      attr: { type: 'search', placeholder: 'Filter uncategorized...' },
+    });
+    this.catHintEl = this.catPanel.createEl('div', {
+      cls: 'vtm-cat-hint',
+      text: 'Drag a note onto any box in the map to set its parent.',
+    });
+    this.catListEl = this.catPanel.createEl('div', { cls: 'vtm-cat-list' });
+
+    catCloseBtn.addEventListener('click', () => this.setCategorizeOpen(false));
+    catFilterInput.addEventListener('input', () => {
+      this.categorizeFilter = catFilterInput.value;
+      this.renderCategorizeList();
+    });
+
+    this.btnCategorize.addEventListener('click', () =>
+      this.setCategorizeOpen(!this.categorizeOpen)
+    );
+
+    this.stage = this.bodyEl.createEl('div', { cls: 'vtm-stage' });
+    this.inlineHeight = null;
+    this.isFullscreen = false;
+    this.fsPlaceholder = null;
+    this.fsPaneHost = null;
+    if (this.height) {
+      this.wrapper.addClass('vtm-inline');
+      const h = /^\d+(\.\d+)?$/.test(String(this.height).trim())
+        ? `${String(this.height).trim()}px`
+        : String(this.height).trim();
+      this.inlineHeight = h;
+      this.bodyEl.style.height = h;
+    }
+
+    this.onFsEsc = (e) => {
+      if (e.key === 'Escape') this.setFullscreen(false);
+    };
+
+    this.setFullscreen = (next) => {
+      if (!btnFullscreen || next === this.isFullscreen) return;
+      this.isFullscreen = next;
+      if (this.isFullscreen) {
+        this.fsPlaceholder = document.createComment('vtm-fullscreen-anchor');
+        this.wrapper.parentNode?.insertBefore(this.fsPlaceholder, this.wrapper);
+        this.fsPaneHost = this.wrapper.closest('.view-content') || document.body;
+        this.fsPaneHost.addClass('vtm-pane-host');
+        this.fsPaneHost.appendChild(this.wrapper);
+        this.wrapper.addClass('vtm-fullscreen');
+        if (this.fsPaneHost === document.body) this.wrapper.addClass('vtm-fullscreen-window');
+        this.bodyEl.style.height = '';
+        btnFullscreen.setText('✕ Exit fullscreen');
+        document.addEventListener('keydown', this.onFsEsc);
+      } else {
+        this.wrapper.removeClass('vtm-fullscreen', 'vtm-fullscreen-window');
+        if (this.fsPaneHost) {
+          this.fsPaneHost.removeClass('vtm-pane-host');
+          this.fsPaneHost = null;
+        }
+        if (this.fsPlaceholder && this.fsPlaceholder.parentNode) {
+          this.fsPlaceholder.parentNode.insertBefore(this.wrapper, this.fsPlaceholder);
+          this.fsPlaceholder.remove();
+        }
+        this.fsPlaceholder = null;
+        if (this.inlineHeight) this.bodyEl.style.height = this.inlineHeight;
+        btnFullscreen.setText('⛶ Fullscreen');
+        document.removeEventListener('keydown', this.onFsEsc);
+      }
+      requestAnimationFrame(() => this.fitToView());
+    };
+
+    if (btnFullscreen) {
+      btnFullscreen.addEventListener('click', () => this.setFullscreen(!this.isFullscreen));
+    }
 
     this.svg = svgEl('svg', { class: 'vtm-svg', width: '100%', height: '100%' });
     const defs = svgEl('defs');
@@ -476,6 +606,94 @@ class TreeMapRenderer {
       if (e.key === 'Escape') cancelNodeDrag();
     };
 
+    const createDragGhost = (ds) => {
+      this.svg.classList.add('vtm-dragging-node');
+      if (ds.sourceG) ds.sourceG.classList.add('vtm-node-dragging');
+      document.addEventListener('keydown', onDragEsc);
+
+      const ghostG = svgEl('g', { class: 'vtm-drag-ghost' });
+      const ghostLine = svgEl('path', { class: 'vtm-drag-line' });
+      const ghostRect = svgEl('rect', {
+        class: 'vtm-drag-card',
+        width: ds.node.width,
+        height: ds.node.height,
+        rx: 7,
+        ry: 7,
+        stroke: ds.node.color,
+      });
+      const ghostTxt = svgEl('text', {
+        class: 'vtm-label',
+        x: ds.node.width / 2,
+        y: ds.node.height / 2,
+        'dominant-baseline': 'central',
+        'text-anchor': 'middle',
+      });
+      ghostTxt.textContent = ds.node.lines[0] + (ds.node.lines.length > 1 ? '…' : '');
+      const cardG = svgEl('g', { class: 'vtm-drag-card-g' });
+      cardG.appendChild(ghostRect);
+      cardG.appendChild(ghostTxt);
+      ghostG.appendChild(ghostLine);
+      ghostG.appendChild(cardG);
+      this.viewportG.appendChild(ghostG);
+      ds.ghostG = ghostG;
+      ds.ghostLine = ghostLine;
+      ds.cardG = cardG;
+    };
+
+    const updateNodeDrag = (clientX, clientY) => {
+      const ds = this.dragState;
+      if (!ds || !ds.cardG) return;
+      const w = toWorld(clientX, clientY);
+      const gx = w.x - ds.node.width / 2;
+      const gy = w.y - ds.node.height / 2;
+      ds.cardG.setAttribute('transform', `translate(${gx}, ${gy})`);
+      if (ds.fromTray) {
+        ds.ghostLine.setAttribute('d', '');
+      } else {
+        const sx = ds.node.x + ds.node.width / 2;
+        const sy = ds.node.y + ds.node.height / 2;
+        ds.ghostLine.setAttribute('d', `M ${sx} ${sy} L ${w.x} ${w.y}`);
+      }
+
+      this.viewportG
+        .querySelectorAll('.vtm-node-drop-valid, .vtm-node-drop-invalid')
+        .forEach((el) => el.classList.remove('vtm-node-drop-valid', 'vtm-node-drop-invalid'));
+
+      let hitNode = null;
+      for (let i = this.renderedNodes.length - 1; i >= 0; i--) {
+        const cand = this.renderedNodes[i];
+        if (
+          w.x >= cand.x &&
+          w.x <= cand.x + cand.width &&
+          w.y >= cand.y &&
+          w.y <= cand.y + cand.height
+        ) {
+          hitNode = cand;
+          break;
+        }
+      }
+
+      if (hitNode && hitNode.path !== ds.node.path) {
+        const isCycle = ds.descendants.has(hitNode.path);
+        const isSameParent = hitNode.path === ds.node.parentPath;
+        const isInvalidRoot = ds.fromTray && hitNode.path === VIRTUAL_ROOT;
+        const valid = !isCycle && !isSameParent && !isInvalidRoot;
+        ds.dropTarget = hitNode;
+        ds.dropValid = valid;
+        if (hitNode._el) {
+          hitNode._el.classList.add(valid ? 'vtm-node-drop-valid' : 'vtm-node-drop-invalid');
+        }
+      } else {
+        ds.dropTarget = null;
+        ds.dropValid = false;
+      }
+    };
+
+    // Expose drag helpers so the Categorize tray can drag unfiled notes directly onto the SVG
+    this._createDragGhost = createDragGhost;
+    this._updateNodeDrag = updateNodeDrag;
+    this._cancelNodeDrag = cancelNodeDrag;
+
     this.svg.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch' || e.button !== 0) return;
       if (e.target.closest('.vtm-toggle-pill')) return;
@@ -515,79 +733,9 @@ class TreeMapRenderer {
           try {
             this.svg.setPointerCapture(ds.pointerId);
           } catch (_) {}
-          this.svg.classList.add('vtm-dragging-node');
-          if (ds.sourceG) ds.sourceG.classList.add('vtm-node-dragging');
-          document.addEventListener('keydown', onDragEsc);
-
-          const ghostG = svgEl('g', { class: 'vtm-drag-ghost' });
-          const ghostLine = svgEl('path', { class: 'vtm-drag-line' });
-          const ghostRect = svgEl('rect', {
-            class: 'vtm-drag-card',
-            width: ds.node.width,
-            height: ds.node.height,
-            rx: 7,
-            ry: 7,
-            stroke: ds.node.color,
-          });
-          const ghostTxt = svgEl('text', {
-            class: 'vtm-label',
-            x: ds.node.width / 2,
-            y: ds.node.height / 2,
-            'dominant-baseline': 'central',
-            'text-anchor': 'middle',
-          });
-          ghostTxt.textContent = ds.node.lines[0] + (ds.node.lines.length > 1 ? '…' : '');
-          const cardG = svgEl('g', { class: 'vtm-drag-card-g' });
-          cardG.appendChild(ghostRect);
-          cardG.appendChild(ghostTxt);
-          ghostG.appendChild(ghostLine);
-          ghostG.appendChild(cardG);
-          this.viewportG.appendChild(ghostG);
-          ds.ghostG = ghostG;
-          ds.ghostLine = ghostLine;
-          ds.cardG = cardG;
+          createDragGhost(ds);
         }
-
-        const w = toWorld(e.clientX, e.clientY);
-        const gx = w.x - ds.node.width / 2;
-        const gy = w.y - ds.node.height / 2;
-        ds.cardG.setAttribute('transform', `translate(${gx}, ${gy})`);
-        const sx = ds.node.x + ds.node.width / 2;
-        const sy = ds.node.y + ds.node.height / 2;
-        ds.ghostLine.setAttribute('d', `M ${sx} ${sy} L ${w.x} ${w.y}`);
-
-        // Hit-test visible nodes in world coordinates
-        this.viewportG
-          .querySelectorAll('.vtm-node-drop-valid, .vtm-node-drop-invalid')
-          .forEach((el) => el.classList.remove('vtm-node-drop-valid', 'vtm-node-drop-invalid'));
-
-        let hitNode = null;
-        for (let i = this.renderedNodes.length - 1; i >= 0; i--) {
-          const cand = this.renderedNodes[i];
-          if (
-            w.x >= cand.x &&
-            w.x <= cand.x + cand.width &&
-            w.y >= cand.y &&
-            w.y <= cand.y + cand.height
-          ) {
-            hitNode = cand;
-            break;
-          }
-        }
-
-        if (hitNode && hitNode.path !== ds.node.path) {
-          const isCycle = ds.descendants.has(hitNode.path);
-          const isSameParent = hitNode.path === ds.node.parentPath;
-          const valid = !isCycle && !isSameParent;
-          ds.dropTarget = hitNode;
-          ds.dropValid = valid;
-          if (hitNode._el) {
-            hitNode._el.classList.add(valid ? 'vtm-node-drop-valid' : 'vtm-node-drop-invalid');
-          }
-        } else {
-          ds.dropTarget = null;
-          ds.dropValid = false;
-        }
+        updateNodeDrag(e.clientX, e.clientY);
         return;
       }
 
@@ -634,14 +782,15 @@ class TreeMapRenderer {
       }
     });
 
-    // Touch Pan, Pinch-to-Zoom & Tap-and-Hold Context Menu (isolated from Obsidian Mobile gestures)
-    let touchMode = 'none'; // 'none' | 'pending' | 'pan' | 'pinch'
+    // Touch Pan, Pinch-to-Zoom, Hold-to-Drag Reparenting & Tap-and-Hold Context Menu
+    let touchMode = 'none'; // 'none' | 'pending' | 'pan' | 'pinch' | 'drag-armed' | 'drag'
     let touchOriginX = 0;
     let touchOriginY = 0;
     let touchPanStartX = 0;
     let touchPanStartY = 0;
     let longPressTimer = null;
     let longPressTargetNode = null;
+    let longPressSourceG = null;
     let pinchDist0 = 1;
     let pinchScale0 = 1;
     let pinchWorldX = 0;
@@ -653,6 +802,7 @@ class TreeMapRenderer {
         longPressTimer = null;
       }
       longPressTargetNode = null;
+      longPressSourceG = null;
     };
 
     const getTouchMetrics = (touches) => {
@@ -670,6 +820,7 @@ class TreeMapRenderer {
 
     const startPinch = (touches) => {
       clearLongPress();
+      cancelNodeDrag();
       const m = getTouchMetrics(touches);
       touchMode = 'pinch';
       pinchDist0 = m.dist;
@@ -681,8 +832,24 @@ class TreeMapRenderer {
     this.stage.addEventListener(
       'touchstart',
       (e) => {
+        // If our context menu (or any Obsidian menu) is open, let this tap dismiss it cleanly
+        if (this.activeMenu || document.querySelector('.menu')) {
+          if (this.activeMenu) {
+            this.activeMenu.hide();
+            this.activeMenu = null;
+          }
+          clearLongPress();
+          cancelNodeDrag();
+          touchMode = 'none';
+          this.suppressNextClick = true;
+          window.setTimeout(() => {
+            this.suppressNextClick = false;
+          }, 350);
+          return;
+        }
         e.stopPropagation();
         clearLongPress();
+        cancelNodeDrag();
         if (e.touches.length === 1) {
           const t = e.touches[0];
           const hitEl = e.target.closest('.vtm-node-hit');
@@ -692,21 +859,40 @@ class TreeMapRenderer {
           touchPanStartX = t.clientX - this.tx;
           touchPanStartY = t.clientY - this.ty;
           longPressTargetNode = hitEl ? hitEl._vtmNode || null : null;
+          longPressSourceG = hitEl ? hitEl.closest('.vtm-node') : null;
 
           if (!onPill) {
+            const targetNode = longPressTargetNode;
+            const sourceG = longPressSourceG;
             longPressTimer = window.setTimeout(() => {
               longPressTimer = null;
-              touchMode = 'none';
               this.suppressNextClick = true;
-              window.setTimeout(() => {
-                this.suppressNextClick = false;
-              }, 350);
-              if (longPressTargetNode) {
-                this.showNodeMenu(longPressTargetNode, touchOriginX, touchOriginY);
+              if (targetNode && targetNode.depth > 0 && targetNode.path !== VIRTUAL_ROOT) {
+                // Arm drag-and-drop: drag to reparent, or release in place for context menu
+                touchMode = 'drag-armed';
+                this.dragState = {
+                  node: targetNode,
+                  sourceG,
+                  pointerId: null,
+                  startClientX: touchOriginX,
+                  startClientY: touchOriginY,
+                  active: true,
+                  ghostG: null,
+                  dropTarget: null,
+                  dropValid: false,
+                  descendants: this.graph.getDescendants(targetNode.path),
+                };
+                createDragGhost(this.dragState);
+                updateNodeDrag(touchOriginX, touchOriginY);
               } else {
-                this.showCanvasMenu(touchOriginX, touchOriginY);
+                touchMode = 'none';
+                window.setTimeout(() => {
+                  this.suppressNextClick = false;
+                }, 350);
+                if (targetNode) this.showNodeMenu(targetNode, touchOriginX, touchOriginY);
+                else this.showCanvasMenu(touchOriginX, touchOriginY);
               }
-            }, 500);
+            }, 400);
           }
 
           if (hitEl || onPill) {
@@ -746,6 +932,17 @@ class TreeMapRenderer {
 
         if (e.touches.length === 1) {
           const t = e.touches[0];
+          if (touchMode === 'drag-armed' || touchMode === 'drag') {
+            e.preventDefault();
+            if (
+              touchMode === 'drag-armed' &&
+              Math.hypot(t.clientX - touchOriginX, t.clientY - touchOriginY) > 10
+            ) {
+              touchMode = 'drag';
+            }
+            updateNodeDrag(t.clientX, t.clientY);
+            return;
+          }
           if (Math.hypot(t.clientX - touchOriginX, t.clientY - touchOriginY) > 6) {
             clearLongPress();
           }
@@ -771,6 +968,36 @@ class TreeMapRenderer {
     const endTouch = (e) => {
       e.stopPropagation();
       clearLongPress();
+
+      if (touchMode === 'drag-armed') {
+        const node = this.dragState?.node;
+        cancelNodeDrag();
+        touchMode = 'none';
+        this.suppressNextClick = true;
+        window.setTimeout(() => {
+          this.suppressNextClick = false;
+        }, 350);
+        if (e.type === 'touchend' && node) this.showNodeMenu(node, touchOriginX, touchOriginY);
+        return;
+      }
+
+      if (touchMode === 'drag') {
+        const ds = this.dragState;
+        const dropTarget = ds?.dropTarget;
+        const dropValid = ds?.dropValid;
+        const draggedNode = ds?.node;
+        cancelNodeDrag();
+        touchMode = 'none';
+        this.suppressNextClick = true;
+        window.setTimeout(() => {
+          this.suppressNextClick = false;
+        }, 350);
+        if (e.type === 'touchend' && draggedNode && dropTarget && dropValid) {
+          this.reparentNote(draggedNode.path, draggedNode.parentPath, dropTarget.path);
+        }
+        return;
+      }
+
       if (touchMode === 'pan' || touchMode === 'pinch') {
         this.suppressNextClick = true;
         window.setTimeout(() => {
@@ -937,12 +1164,243 @@ class TreeMapRenderer {
     );
   }
 
+  setCategorizeOpen(open) {
+    this.categorizeOpen = Boolean(open);
+    this.catPanel.toggleClass('vtm-cat-open', this.categorizeOpen);
+    this.btnCategorize.toggleClass('vtm-btn-active', this.categorizeOpen);
+    if (this.categorizeOpen) this.renderCategorizeList();
+    requestAnimationFrame(() => this.fitToView());
+  }
+
+  openParentPickerFor(notePath, oldParentPath) {
+    const desc = this.graph.getDescendants(notePath);
+    const choices = [];
+    if (oldParentPath && this.graph.rootPath === VIRTUAL_ROOT) {
+      choices.push({
+        path: VIRTUAL_ROOT,
+        name: `${this.graph.displayName(VIRTUAL_ROOT)} (top level)`,
+      });
+    }
+    for (const p of this.graph.fileByPath.keys()) {
+      if (!desc.has(p) && p !== oldParentPath) {
+        choices.push({ path: p, name: this.graph.displayName(p) });
+      }
+    }
+    choices.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    new ReparentPickerModal(this.app, choices, (targetPath) => {
+      this.reparentNote(notePath, oldParentPath, targetPath);
+    }).open();
+  }
+
+  renderCategorizeList() {
+    if (!this.graph || !this.catListEl) return;
+    const unfiled = this.graph.unfiledPaths || [];
+    this.btnCategorize.setText(
+      unfiled.length > 0 ? `Categorize (${unfiled.length})` : 'Categorize'
+    );
+    this.catPanel.toggleClass('vtm-cat-open', this.categorizeOpen);
+    this.btnCategorize.toggleClass('vtm-btn-active', this.categorizeOpen);
+    this.catTitleEl.setText(`Uncategorized (${unfiled.length})`);
+
+    if (!this.categorizeOpen) return;
+
+    this.catListEl.empty();
+    const q = this.categorizeFilter.trim().toLowerCase();
+    const filtered = q
+      ? unfiled.filter((p) => this.graph.displayName(p).toLowerCase().includes(q))
+      : unfiled;
+
+    if (filtered.length === 0) {
+      this.catListEl.createEl('div', {
+        cls: 'vtm-cat-empty',
+        text: unfiled.length === 0 ? 'All notes are categorized!' : 'No matching uncategorized notes.',
+      });
+      return;
+    }
+
+    for (const path of filtered) {
+      const name = this.graph.displayName(path);
+      const status = this.graph.statusByPath.get(path) || null;
+      const card = this.catListEl.createEl('div', {
+        cls: `vtm-cat-card ${status ? `vtm-cat-status-${status}` : ''}`,
+      });
+
+      const labelSpan = card.createEl('span', { cls: 'vtm-cat-label', text: name });
+      labelSpan.setAttr('title', `${name} — drag onto a tree node or click to open`);
+
+      const pickBtn = card.createEl('button', {
+        cls: 'vtm-cat-pick',
+        text: '↗',
+        attr: { 'aria-label': 'Choose parent note', title: 'Choose parent note' },
+      });
+      pickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.openParentPickerFor(path, null);
+      });
+
+      // Click to open note (unless dragged)
+      let cardDragged = false;
+      card.addEventListener('click', (e) => {
+        if (cardDragged) {
+          cardDragged = false;
+          return;
+        }
+        if (e.target.closest('.vtm-cat-pick')) return;
+        this.app.workspace.openLinkText(path, this.sourcePath, e.metaKey || e.ctrlKey);
+      });
+
+      const startTrayDrag = (startX, startY, isTouch) => {
+        const lines = wrapLabel(name, this.plugin.settings.maxCharsPerLine || 30);
+        const maxLen = Math.max(...lines.map((l) => l.length));
+        const width = Math.max(88, Math.round(maxLen * 7.2 + 26));
+        const height = Math.max(32, lines.length * 16 + 16);
+        const pseudoNode = {
+          path,
+          parentPath: null,
+          name,
+          lines,
+          width,
+          height,
+          color: 'var(--interactive-accent)',
+          x: 0,
+          y: 0,
+        };
+        this.dragState = {
+          node: pseudoNode,
+          sourceG: null,
+          pointerId: null,
+          startClientX: startX,
+          startClientY: startY,
+          active: true,
+          fromTray: true,
+          ghostG: null,
+          dropTarget: null,
+          dropValid: false,
+          descendants: this.graph.getDescendants(path),
+        };
+        card.addClass('vtm-cat-card-dragging');
+        this._createDragGhost(this.dragState);
+        this._updateNodeDrag(startX, startY);
+        if (isTouch) cardDragged = true;
+      };
+
+      const finishTrayDrag = (commit) => {
+        card.removeClass('vtm-cat-card-dragging');
+        const ds = this.dragState;
+        const dropTarget = ds?.dropTarget;
+        const dropValid = ds?.dropValid;
+        this._cancelNodeDrag();
+        if (commit && dropTarget && dropValid) {
+          this.reparentNote(path, null, dropTarget.path);
+        }
+      };
+
+      // Desktop mouse/pen drag from tray onto SVG tree
+      card.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch' || e.button !== 0 || e.target.closest('.vtm-cat-pick')) return;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        let active = false;
+
+        const onMove = (me) => {
+          if (!active) {
+            if (Math.hypot(me.clientX - startX, me.clientY - startY) <= 6) return;
+            active = true;
+            cardDragged = true;
+            startTrayDrag(me.clientX, me.clientY, false);
+          } else {
+            this._updateNodeDrag(me.clientX, me.clientY);
+          }
+        };
+
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onCancel);
+          if (active) finishTrayDrag(true);
+        };
+
+        const onCancel = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onCancel);
+          if (active) finishTrayDrag(false);
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onCancel);
+      });
+
+      // Mobile touch drag from tray onto SVG tree (horizontal pull or 250ms hold starts drag; vertical swipe scrolls tray)
+      card.addEventListener(
+        'touchstart',
+        (e) => {
+          if (e.touches.length !== 1 || e.target.closest('.vtm-cat-pick')) return;
+          e.stopPropagation();
+          const t0 = e.touches[0];
+          const startX = t0.clientX;
+          const startY = t0.clientY;
+          let active = false;
+          let scrolling = false;
+
+          const holdTimer = window.setTimeout(() => {
+            if (!scrolling && !active) {
+              active = true;
+              startTrayDrag(startX, startY, true);
+            }
+          }, 250);
+
+          const onTouchMove = (te) => {
+            if (te.touches.length !== 1) return;
+            const t = te.touches[0];
+            if (!active && !scrolling) {
+              const dx = Math.abs(t.clientX - startX);
+              const dy = Math.abs(t.clientY - startY);
+              if (dx > 10 && dx > dy) {
+                window.clearTimeout(holdTimer);
+                active = true;
+                startTrayDrag(t.clientX, t.clientY, true);
+              } else if (dy > 10) {
+                window.clearTimeout(holdTimer);
+                scrolling = true;
+                return;
+              }
+            }
+            if (active) {
+              te.preventDefault();
+              te.stopPropagation();
+              this._updateNodeDrag(t.clientX, t.clientY);
+            }
+          };
+
+          const cleanup = (commit) => {
+            window.clearTimeout(holdTimer);
+            window.removeEventListener('touchmove', onTouchMove);
+            window.removeEventListener('touchend', onTouchEnd);
+            window.removeEventListener('touchcancel', onTouchCancel);
+            if (active) finishTrayDrag(commit);
+          };
+
+          const onTouchEnd = () => cleanup(true);
+          const onTouchCancel = () => cleanup(false);
+
+          window.addEventListener('touchmove', onTouchMove, { passive: false });
+          window.addEventListener('touchend', onTouchEnd);
+          window.addEventListener('touchcancel', onTouchCancel);
+        },
+        { passive: true }
+      );
+    }
+  }
+
   refresh(shouldFit = false) {
     this.graph = buildGraph(this.app, this.plugin.settings, this.overrideRoot);
     if (!this.initialized) {
       this.initialized = true;
       this.initExpand(this.graph.rootPath, 0);
     }
+    this.renderCategorizeList();
     this.render(shouldFit);
   }
 
@@ -1000,6 +1458,14 @@ class TreeMapRenderer {
 
     if (node.path !== VIRTUAL_ROOT) {
       if (node.totalKids > 0) menu.addSeparator();
+      if (node.depth > 0) {
+        menu.addItem((item) =>
+          item
+            .setTitle('Move under…')
+            .setIcon('folder-input')
+            .onClick(() => this.openParentPickerFor(node.path, node.parentPath))
+        );
+      }
       menu.addItem((item) =>
         item
           .setTitle('Open note')
@@ -1022,6 +1488,11 @@ class TreeMapRenderer {
       }
     }
 
+    if (this.activeMenu) this.activeMenu.hide();
+    this.activeMenu = menu;
+    menu.onHide(() => {
+      if (this.activeMenu === menu) this.activeMenu = null;
+    });
     menu.showAtPosition({ x, y });
   }
 
@@ -1053,6 +1524,11 @@ class TreeMapRenderer {
         .setIcon('maximize-2')
         .onClick(() => this.fitToView())
     );
+    if (this.activeMenu) this.activeMenu.hide();
+    this.activeMenu = menu;
+    menu.onHide(() => {
+      if (this.activeMenu === menu) this.activeMenu = null;
+    });
     menu.showAtPosition({ x, y });
   }
 
@@ -1322,7 +1798,9 @@ class TreeMapRenderer {
       if (!isVirtual) {
         hit.addEventListener('click', (e) => {
           e.stopPropagation();
-          this.app.workspace.openLinkText(n.path, this.sourcePath, e.metaKey || e.ctrlKey);
+          const newTab = e.metaKey || e.ctrlKey;
+          if (this.isFullscreen && !newTab) this.setFullscreen(false);
+          this.app.workspace.openLinkText(n.path, this.sourcePath, newTab);
         });
 
         hit.addEventListener('mouseenter', (e) => {
@@ -1421,11 +1899,12 @@ class VaultTreeMapView extends ItemView {
   }
 
   getState() {
-    return { customRoot: this.customRoot };
+    return { customRoot: this.customRoot, categorize: this.renderer?.categorizeOpen || false };
   }
 
   async setState(state, result) {
     this.customRoot = state?.customRoot;
+    this.initialCategorize = Boolean(state?.categorize);
     await super.setState(state, result);
     this.renderView();
   }
@@ -1439,6 +1918,7 @@ class VaultTreeMapView extends ItemView {
     if (!this.contentEl) return;
     this.renderer = new TreeMapRenderer(this.app, this.plugin, this.contentEl, {
       root: this.customRoot,
+      categorize: this.initialCategorize,
       hoverParent: this,
     });
   }
@@ -1684,6 +2164,12 @@ module.exports = class VaultTreeMapPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: 'categorize-unfiled',
+      name: 'Categorize unfiled notes',
+      callback: () => this.openTreeMap(undefined, true),
+    });
+
     // Inline code block: ```vault-tree-map
     const handleCodeBlock = (source, el, ctx) => {
       const cfg = {};
@@ -1731,13 +2217,16 @@ module.exports = class VaultTreeMapPlugin extends Plugin {
     }
   }
 
-  async openTreeMap(customRoot) {
+  async openTreeMap(customRoot, categorize = false) {
     const existing = this.app.workspace
       .getLeavesOfType(VIEW_TYPE)
       .find((leaf) => leaf.view?.customRoot === customRoot);
 
     if (existing) {
       this.app.workspace.setActiveLeaf(existing, { focus: true });
+      if (categorize && existing.view instanceof VaultTreeMapView && existing.view.renderer) {
+        existing.view.renderer.setCategorizeOpen(true);
+      }
       return;
     }
 
@@ -1745,7 +2234,7 @@ module.exports = class VaultTreeMapPlugin extends Plugin {
     await leaf.setViewState({
       type: VIEW_TYPE,
       active: true,
-      state: { customRoot },
+      state: { customRoot, categorize },
     });
     this.app.workspace.setActiveLeaf(leaf, { focus: true });
   }

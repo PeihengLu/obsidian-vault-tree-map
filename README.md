@@ -10,10 +10,11 @@ Unlike single-note Markdown mind mappers that only parse headings inside one fil
 
 - **Configurable hierarchy & dependency fields:** choose which frontmatter properties act as **parent** (single or multi-parent YAML lists) and which act as **prerequisites**, plus an optional numeric tie-breaker (`order`).
 - **Topological ordering with LCA projection:** siblings under every node are automatically ordered top-to-bottom by their prerequisite graph, including cycle-safe projection of dependencies between descendants.
-- **Drag-and-drop reparenting:** drag any note card onto another node to update its `parent` frontmatter in place (with cycle prevention, multi-parent preservation, and auto-expand on drop).
+- **Drag-and-drop reparenting (desktop & mobile):** drag any note card onto another node to update its `parent` frontmatter in place (with cycle prevention, multi-parent preservation, and auto-expand on drop), or use **`Move under…`** from the context menu to pick collapsed or off-screen parents via fuzzy search.
+- **Categorize unfiled notes:** click **`Categorize (N)`** (or run **Vault Tree Map: Categorize unfiled notes**) to open a side drawer of notes without a parent yet — drag them directly onto any node in the map or click **`↗`** to assign a parent.
 - **Status-based node boxes:** visually distinguish **`done`** (solid border + `✓`), **`to-review`** (dashed border + `◐`), and **`to-start`** (dotted border + `○`), with custom mapping from your own status values.
-- **Native full-pane tab (`ItemView`):** opens as a dedicated Obsidian tab that keeps your tabs, split panes, and sidebars intact, and live-refreshes when frontmatter changes.
-- **Desktop & mobile ready:** full pan & zoom on desktop (mouse drag + scroll wheel) and isolated multi-touch pan & two-finger pinch-to-zoom on iOS/mobile (no accidental sidebar swipes or pull-down command triggers).
+- **Native full-pane tab (`ItemView`) & fullscreen inline embeds:** opens as a dedicated Obsidian tab that keeps your tabs, split panes, and sidebars intact, and inline `vault-tree-map` code blocks include a pane-scoped **`⛶ Fullscreen`** toggle.
+- **Desktop & mobile ready:** full pan & zoom on desktop (mouse drag + scroll wheel) and isolated multi-touch 1-finger pan, 2-finger pinch-to-zoom, and hold-to-drag reparenting on iOS/mobile (no accidental sidebar swipes or pull-down command triggers).
 
 ## Important Operations
 
@@ -24,11 +25,13 @@ Unlike single-note Markdown mind mappers that only parse headings inside one fil
 | **Expand / collapse a branch** | Click the **`+N` / `−`** pill on the right edge of a node | Tap **`+N` / `−`** |
 | **Open a note** | Click a node (`Cmd`/`Ctrl`-click for a new tab) | Tap a node |
 | **Preview & highlight prerequisites** | Hover over a node | — |
-| **Reparent a note (drag & drop)** | Drag a node card onto another node (`Esc` to cancel) | — |
-| **Context menu (Expand all / Collapse all / Open)** | Right-click any node or empty canvas | Tap and hold in place (`500ms`) |
+| **Reparent a note (drag & drop)** | Drag a node card onto another node (`Esc` to cancel), or right-click → **Move under…** | Hold in place (`400ms`) then drag onto another node, or hold & release → **Move under…** |
+| **Categorize unfiled notes** | Click **Categorize (N)** (or command **Categorize unfiled notes**), drag cards onto any node, or click **`↗`** | Tap **Categorize (N)**, pull a card sideways (or hold `250ms`) and drag onto a node, or tap **`↗`** |
+| **Context menu (Expand all / Collapse all / Move under… / Open)** | Right-click any node or empty canvas | Hold in place (`400ms`) and release without moving; tap anywhere outside to dismiss |
 | **Pan & zoom** | Drag canvas / scroll wheel / `+`, `−`, `Fit` | 1-finger drag / 2-finger pinch-to-zoom |
 | **Search & jump** | Type in **Find note...** (auto-expands matching branches) | Type in **Find note...** |
 | **Prerequisite arrows** | Toggle **Prerequisite arrows** in the toolbar | Toggle **Prerequisite arrows** |
+| **Inline fullscreen** | Click **`⛶ Fullscreen`** on an embedded map (`Esc` to exit) | Tap **`⛶ Fullscreen`** |
 
 ## Frontmatter Example
 
@@ -63,6 +66,8 @@ expandDepth: 2
 height: 65vh
 ```
 ````
+
+`height` accepts any CSS length (`65vh`, `500px`) or a bare pixel number (`500`). Embedded maps also include a pane-scoped **`⛶ Fullscreen`** button (`Esc` to exit).
 
 ## Settings Reference
 
