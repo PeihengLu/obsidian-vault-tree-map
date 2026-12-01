@@ -1,7 +1,7 @@
 {
   "id": "vault-tree-map",
   "name": "Vault Tree Map",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "minAppVersion": "1.5.0",
   "description": "Interactive, expandable mind map of your vault's note hierarchy (parent / sub-notes) with automatic topological ordering by prerequisites.",
   "author": "PeihengLu",

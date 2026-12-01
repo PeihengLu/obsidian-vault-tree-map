@@ -608,6 +608,9 @@ class TreeMapRenderer {
 
     const createDragGhost = (ds) => {
       this.svg.classList.add('vtm-dragging-node');
+      this.viewportG
+        .querySelectorAll('.vtm-node-prereq-hi')
+        .forEach((el) => el.classList.remove('vtm-node-prereq-hi'));
       if (ds.sourceG) ds.sourceG.classList.add('vtm-node-dragging');
       document.addEventListener('keydown', onDragEsc);
 
@@ -1804,6 +1807,7 @@ class TreeMapRenderer {
         });
 
         hit.addEventListener('mouseenter', (e) => {
+          if (this.dragState?.active) return;
           this.app.workspace.trigger('hover-link', {
             event: e,
             source: 'vault-tree-map',

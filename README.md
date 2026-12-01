@@ -33,6 +33,20 @@ Unlike single-note Markdown mind mappers that only parse headings inside one fil
 | **Prerequisite arrows** | Toggle **Prerequisite arrows** in the toolbar | Toggle **Prerequisite arrows** |
 | **Inline fullscreen** | Click **`⛶ Fullscreen`** on an embedded map (`Esc` to exit) | Tap **`⛶ Fullscreen`** |
 
+### Demos
+
+#### Basic navigation (expand, collapse, pan & zoom)
+
+![Basic navigation demo](assets/demo-basic-navigation.gif)
+
+#### Drag and drop uncategorized notes
+
+![Drag and drop uncategorized notes demo](assets/demo-categorize-drag-drop.gif)
+
+#### Right-click context menu & subtree view
+
+![Right-click to open and view subtree demo](assets/demo-context-menu-subtree.gif)
+
 ## Frontmatter Example
 
 ```yaml
