@@ -1,5 +1,7 @@
 # Vault Tree Map (Obsidian Plugin)
 
+> This was designed for my personal workflow, but I found it to be a super nice view of the vault and want to make it usable for more people. Feel free to leave issues if you have ideas that can make it suitable to more people, I aim to respond within 2 working days. Pull requests are always welcomed!
+
 An interactive, expandable mind map of your Obsidian vault's note hierarchy (`parent` / sub-notes) with automatic topological ordering by `prerequisites`.
 
 ![Vault Tree Map overview](assets/vault-tree-map-overview.png)
