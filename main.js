@@ -428,6 +428,9 @@ class TreeMapRenderer {
     this.expanded = new Set();
     this.initialized = false;
     this.searchQuery = '';
+    this.searchMatches = [];
+    this.searchMatchSet = new Set();
+    this.searchIndex = -1;
     this.categorizeOpen = Boolean(options.categorize);
     this.categorizeFilter = '';
     this.showPrereqArrows = Boolean(plugin.settings.showPrereqArrowsByDefault);
@@ -471,10 +474,28 @@ class TreeMapRenderer {
     prereqCheck.checked = this.showPrereqArrows;
     prereqLabel.appendText(' Prerequisite arrows');
 
-    const searchInput = toolbar.createEl('input', {
+    const searchGroup = toolbar.createEl('div', { cls: 'vtm-search-group' });
+    this.searchInput = searchGroup.createEl('input', {
       cls: 'vtm-search',
-      attr: { type: 'search', placeholder: 'Find note...' },
+      attr: { type: 'search', placeholder: 'Find note...', 'aria-label': 'Find note' },
     });
+    this.btnSearchFind = searchGroup.createEl('button', {
+      cls: 'vtm-btn',
+      text: 'Find',
+      attr: { type: 'button' },
+    });
+    this.btnSearchPrev = searchGroup.createEl('button', {
+      cls: 'vtm-btn',
+      text: 'Previous',
+      attr: { type: 'button' },
+    });
+    this.btnSearchNext = searchGroup.createEl('button', {
+      cls: 'vtm-btn',
+      text: 'Next',
+      attr: { type: 'button' },
+    });
+    this.searchStatusEl = searchGroup.createEl('span', { cls: 'vtm-search-status' });
+    this.updateSearchUi();
 
     this.bodyEl = this.wrapper.createEl('div', { cls: 'vtm-body' });
 
@@ -1084,11 +1105,19 @@ class TreeMapRenderer {
       this.showPrereqArrows = prereqCheck.checked;
       this.render(false);
     });
-    searchInput.addEventListener('input', () => {
-      this.searchQuery = searchInput.value;
-      const q = this.searchQuery.trim().toLowerCase();
-      if (q) this.expandAncestorsOfMatches(this.graph.rootPath, q);
-      this.render(Boolean(q));
+    this.btnSearchFind.addEventListener('click', () => this.runSearch());
+    this.btnSearchPrev.addEventListener('click', () => this.cycleSearch(-1));
+    this.btnSearchNext.addEventListener('click', () => this.cycleSearch(1));
+    this.searchInput.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      if (e.shiftKey) this.cycleSearch(-1);
+      else if (this.searchCanCycle()) this.cycleSearch(1);
+      else this.runSearch();
+    });
+    this.searchInput.addEventListener('input', () => this.updateSearchUi());
+    this.searchInput.addEventListener('search', () => {
+      if (!this.searchInput.value.trim()) this.clearSearch();
     });
   }
 
@@ -1404,7 +1433,9 @@ class TreeMapRenderer {
       this.initExpand(this.graph.rootPath, 0);
     }
     this.renderCategorizeList();
+    if (this.searchQuery) this.syncSearchMatches({ preserveIndex: true });
     this.render(shouldFit);
+    this.updateSearchUi();
   }
 
   initExpand(path, depth, stack = new Set()) {
@@ -1535,17 +1566,140 @@ class TreeMapRenderer {
     menu.showAtPosition({ x, y });
   }
 
-  expandAncestorsOfMatches(path, q, stack = new Set()) {
-    if (stack.has(path)) return false;
-    const matched = this.graph.displayName(path).toLowerCase().includes(q);
-    stack.add(path);
-    let childMatched = false;
-    for (const c of this.graph.getSortedChildren(path)) {
-      if (this.expandAncestorsOfMatches(c, q, stack)) childMatched = true;
+  collectSearchMatches(q) {
+    const matches = [];
+    const seen = new Set();
+    const walk = (path, stack) => {
+      if (stack.has(path)) return;
+      stack.add(path);
+      if (
+        path !== VIRTUAL_ROOT &&
+        !seen.has(path) &&
+        this.graph.displayName(path).toLowerCase().includes(q)
+      ) {
+        seen.add(path);
+        matches.push(path);
+      }
+      for (const child of this.graph.getSortedChildren(path)) walk(child, stack);
+      stack.delete(path);
+    };
+    walk(this.graph.rootPath, new Set());
+    return matches;
+  }
+
+  expandPathsTo(targetPath) {
+    const walk = (path, stack) => {
+      if (stack.has(path)) return false;
+      if (path === targetPath) {
+        for (const ancestor of stack) this.expanded.add(ancestor);
+        return true;
+      }
+      stack.add(path);
+      let found = false;
+      for (const child of this.graph.getSortedChildren(path)) {
+        if (walk(child, stack)) found = true;
+      }
+      stack.delete(path);
+      if (found) this.expanded.add(path);
+      return found;
+    };
+    walk(this.graph.rootPath, new Set());
+  }
+
+  submittedSearchQuery() {
+    return this.searchInput ? this.searchInput.value.trim().toLowerCase() : '';
+  }
+
+  searchCanCycle() {
+    return (
+      this.searchMatches.length > 0 &&
+      this.searchQuery &&
+      this.submittedSearchQuery() === this.searchQuery
+    );
+  }
+
+  updateSearchUi() {
+    if (!this.btnSearchPrev || !this.btnSearchNext || !this.searchStatusEl) return;
+    const count = this.searchMatches.length;
+    const canCycle = this.searchCanCycle();
+    this.btnSearchPrev.disabled = !canCycle;
+    this.btnSearchNext.disabled = !canCycle;
+    if (!this.searchQuery) this.searchStatusEl.setText('');
+    else if (count === 0) this.searchStatusEl.setText('No matches');
+    else this.searchStatusEl.setText(`${this.searchIndex + 1} / ${count}`);
+  }
+
+  syncSearchMatches({ preserveIndex = false } = {}) {
+    const previousPath =
+      preserveIndex && this.searchIndex >= 0 ? this.searchMatches[this.searchIndex] : null;
+    this.searchMatches = this.searchQuery ? this.collectSearchMatches(this.searchQuery) : [];
+    this.searchMatchSet = new Set(this.searchMatches);
+    if (this.searchMatches.length === 0) {
+      this.searchIndex = -1;
+      return;
     }
-    stack.delete(path);
-    if (childMatched) this.expanded.add(path);
-    return matched || childMatched;
+    const kept = previousPath ? this.searchMatches.indexOf(previousPath) : -1;
+    this.searchIndex = kept >= 0 ? kept : 0;
+  }
+
+  revealSearchMatches() {
+    this.expanded.clear();
+    this.expanded.add(this.graph.rootPath);
+    for (const path of this.searchMatches) this.expandPathsTo(path);
+  }
+
+  clearSearch() {
+    this.searchQuery = '';
+    this.searchMatches = [];
+    this.searchMatchSet = new Set();
+    this.searchIndex = -1;
+    this.updateSearchUi();
+    this.render(false);
+  }
+
+  runSearch() {
+    const q = this.submittedSearchQuery();
+    if (!q) {
+      this.clearSearch();
+      return;
+    }
+    this.searchQuery = q;
+    this.syncSearchMatches();
+    if (this.searchMatches.length === 0) {
+      this.updateSearchUi();
+      this.render(false);
+      return;
+    }
+    this.revealSearchMatches();
+    this.render(false);
+    this.centerOnPath(this.searchMatches[this.searchIndex]);
+    this.updateSearchUi();
+  }
+
+  cycleSearch(delta) {
+    if (!this.searchCanCycle()) {
+      this.runSearch();
+      return;
+    }
+    const count = this.searchMatches.length;
+    this.searchIndex = (this.searchIndex + delta + count) % count;
+    const path = this.searchMatches[this.searchIndex];
+    this.expandPathsTo(path);
+    this.render(false);
+    this.centerOnPath(path);
+    this.updateSearchUi();
+  }
+
+  centerOnPath(path) {
+    const node = this.renderedNodes.find((n) => n.path === path);
+    if (!node) return;
+    const rect = this.stage.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const cx = node.x + node.width / 2;
+    const cy = node.y + node.height / 2;
+    this.tx = rect.width / 2 - cx * this.scale;
+    this.ty = rect.height / 2 - cy * this.scale;
+    this.applyTransform();
   }
 
   applyTransform() {
@@ -1724,16 +1878,19 @@ class TreeMapRenderer {
 
     // 3. Nodes
     const nodeElsByPath = new Map();
-    const q = this.searchQuery.trim().toLowerCase();
+    const currentMatch =
+      this.searchIndex >= 0 ? this.searchMatches[this.searchIndex] : null;
 
     for (const n of nodes) {
       const isVirtual = n.path === VIRTUAL_ROOT;
-      const isMatch = q && n.name.toLowerCase().includes(q);
+      const isMatch = this.searchMatchSet.has(n.path);
+      const isCurrentMatch = currentMatch === n.path;
       const cls = [
         'vtm-node',
         n.depth === 0 ? 'vtm-node-root' : '',
         isVirtual ? 'vtm-node-virtual' : '',
         isMatch ? 'vtm-node-match' : '',
+        isCurrentMatch ? 'vtm-node-match-current' : '',
         n.status ? `vtm-status-${n.status}` : '',
       ]
         .filter(Boolean)

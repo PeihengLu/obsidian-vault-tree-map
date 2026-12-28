@@ -239,8 +239,15 @@
   user-select: none;
 }
 
-.vtm-search {
+.vtm-search-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.vtm-search {
   min-width: 150px;
   max-width: 260px;
   font-size: 0.82rem;
@@ -249,6 +256,20 @@
   border: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
   color: var(--text-normal);
+}
+
+.vtm-search-status {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  min-width: 4.2em;
+}
+
+.vtm-btn:disabled,
+.vtm-btn:disabled:hover {
+  opacity: 0.45;
+  cursor: default;
+  color: var(--text-muted);
+  background: var(--background-secondary);
 }
 
 .vtm-stage {
@@ -318,6 +339,16 @@
 .vtm-node.vtm-node-match .vtm-card {
   stroke: var(--text-accent);
   stroke-width: 2.8;
+}
+
+.vtm-node.vtm-node-match-current .vtm-card {
+  stroke: var(--text-accent);
+  stroke-width: 3.4;
+  fill: var(--background-modifier-hover);
+}
+
+.vtm-node-root.vtm-node-match-current .vtm-card {
+  fill: var(--interactive-accent);
 }
 
 .vtm-node.vtm-node-prereq-hi .vtm-card {

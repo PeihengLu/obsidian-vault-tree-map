@@ -31,7 +31,7 @@ Unlike single-note Markdown mind mappers that only parse headings inside one fil
 | **Categorize unfiled notes** | Click **Categorize (N)** (or command **Categorize unfiled notes**), drag cards onto any node, or click **`↗`** | Tap **Categorize (N)**, pull a card sideways (or hold `250ms`) and drag onto a node, or tap **`↗`** |
 | **Context menu (Expand all / Collapse all / Move under… / Open)** | Right-click any node or empty canvas | Hold in place (`400ms`) and release without moving; tap anywhere outside to dismiss |
 | **Pan & zoom** | Drag canvas / scroll wheel / `+`, `−`, `Fit` | 1-finger drag / 2-finger pinch-to-zoom |
-| **Search & jump** | Type in **Find note...** (auto-expands matching branches) | Type in **Find note...** |
+| **Search & jump** | Type a keyword in **Find note...**, then press **Return** or **Find**. Only branches needed to reach matching notes expand. Use **Previous** / **Next** (or **Return** / **Shift+Return**) to cycle through matches | Type a keyword, then tap **Find**. Use **Previous** / **Next** to cycle through matches |
 | **Prerequisite arrows** | Toggle **Prerequisite arrows** in the toolbar | Toggle **Prerequisite arrows** |
 | **Inline fullscreen** | Click **`⛶ Fullscreen`** on an embedded map (`Esc` to exit) | Tap **`⛶ Fullscreen`** |
 
