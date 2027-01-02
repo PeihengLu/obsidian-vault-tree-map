@@ -12,7 +12,7 @@ This plugin intentionally uses **zero external dependencies and no build step** 
   - **`TreeMapRenderer`:** horizontal left-to-right SVG tree layout, Bézier branches, optional cross-branch prerequisite arrows, multi-line wrapped cards, status-based box styles (`done`, `to-review`, `to-start`), desktop pan/zoom + drag-and-drop reparenting (`app.fileManager.processFrontMatter`), mobile/iOS isolated touch pan + two-finger pinch-to-zoom, and native `Menu` context menus (right-click on desktop, 500ms tap-and-hold on mobile).
   - **`VaultTreeMapView` (`ItemView`):** native full-pane Obsidian tab (`VIEW_TYPE = 'vault-tree-map-view'`) that live-refreshes (debounced) on metadata changes, renames, and deletes.
   - **`VaultTreeMapSettingTab`:** settings UI for parent/prerequisite/order fields, scope, display, and custom status mappings.
-  - **`VaultTreeMapPlugin`:** registers the view, ribbon icon, commands (`open-map`, `open-current-subtree`), and the ```` ```vault-tree-map ```` inline code block processor.
+  - **`VaultTreeMapPlugin`:** registers the view, ribbon icon, commands (`open-map`, `open-current-subtree`, `reveal-current-note`), and the ```` ```vault-tree-map ```` inline code block processor.
 - `styles.css` — Theme-aware styles using Obsidian CSS variables (`--background-primary`, `--text-normal`, `--text-accent`, etc.). All classes are prefixed with `vtm-`.
 - `manifest.json` — Plugin metadata and current semantic version (`x.y.z`).
 - `versions.json` — Maps each plugin version to its minimum compatible Obsidian `minAppVersion`.

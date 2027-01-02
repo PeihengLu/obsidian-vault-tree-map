@@ -351,6 +351,11 @@
   fill: var(--interactive-accent);
 }
 
+.vtm-cat-card.vtm-cat-card-revealed {
+  border-color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}
+
 .vtm-node.vtm-node-prereq-hi .vtm-card {
   stroke: var(--text-accent);
   stroke-width: 2.6;

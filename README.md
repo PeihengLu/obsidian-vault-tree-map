@@ -24,6 +24,7 @@ Unlike single-note Markdown mind mappers that only parse headings inside one fil
 | :--- | :--- | :--- |
 | **Open full vault map** | Ribbon icon or command **Vault Tree Map: Open map** (bind a hotkey such as `Cmd+Shift+M`) | Ribbon icon or Command Palette |
 | **Open subtree for current note** | Command **Vault Tree Map: Open map for current note** | Command Palette |
+| **Reveal current note in the full map** | Command **Vault Tree Map: Reveal current note in map**, toolbar **Current note**, or right-click a note → **Reveal in tree map** | Command Palette, toolbar **Current note**, or note menu → **Reveal in tree map** |
 | **Expand / collapse a branch** | Click the **`+N` / `−`** pill on the right edge of a node | Tap **`+N` / `−`** |
 | **Open a note** | Click a node (`Cmd`/`Ctrl`-click for a new tab) | Tap a node |
 | **Preview & highlight prerequisites** | Hover over a node | — |

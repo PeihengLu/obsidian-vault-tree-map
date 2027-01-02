@@ -1,6 +1,6 @@
 'use strict';
 
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, FuzzySuggestModal } = require('obsidian');
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, FuzzySuggestModal, TFile } = require('obsidian');
 
 const VIEW_TYPE = 'vault-tree-map-view';
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -431,6 +431,7 @@ class TreeMapRenderer {
     this.searchMatches = [];
     this.searchMatchSet = new Set();
     this.searchIndex = -1;
+    this.revealedPath = options.revealPath || null;
     this.categorizeOpen = Boolean(options.categorize);
     this.categorizeFilter = '';
     this.showPrereqArrows = Boolean(plugin.settings.showPrereqArrowsByDefault);
@@ -448,7 +449,11 @@ class TreeMapRenderer {
     this.markerId = 'vtm-arrow-' + Math.random().toString(36).slice(2, 9);
 
     this.buildShell();
-    this.refresh(true);
+    this.refresh(!this.revealedPath);
+    if (this.revealedPath) {
+      const path = this.revealedPath;
+      requestAnimationFrame(() => this.revealNote(path));
+    }
   }
 
   buildShell() {
@@ -463,6 +468,11 @@ class TreeMapRenderer {
     const btnZoomOut = toolbar.createEl('button', { cls: 'vtm-btn', text: '−' });
 
     this.btnCategorize = toolbar.createEl('button', { cls: 'vtm-btn', text: 'Categorize' });
+    const btnCurrent = toolbar.createEl('button', {
+      cls: 'vtm-btn',
+      text: 'Current note',
+      attr: { type: 'button' },
+    });
 
     let btnFullscreen = null;
     if (this.height) {
@@ -523,6 +533,14 @@ class TreeMapRenderer {
     this.btnCategorize.addEventListener('click', () =>
       this.setCategorizeOpen(!this.categorizeOpen)
     );
+    btnCurrent.addEventListener('click', () => {
+      const file = this.plugin.getCurrentMarkdownFile();
+      if (!file) {
+        new Notice('No current note to reveal');
+        return;
+      }
+      this.revealNote(file.path);
+    });
 
     this.stage = this.bodyEl.createEl('div', { cls: 'vtm-stage' });
     this.inlineHeight = null;
@@ -1254,8 +1272,15 @@ class TreeMapRenderer {
       const name = this.graph.displayName(path);
       const status = this.graph.statusByPath.get(path) || null;
       const card = this.catListEl.createEl('div', {
-        cls: `vtm-cat-card ${status ? `vtm-cat-status-${status}` : ''}`,
+        cls: [
+          'vtm-cat-card',
+          status ? `vtm-cat-status-${status}` : '',
+          this.revealedPath === path ? 'vtm-cat-card-revealed' : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
       });
+      card.setAttr('data-path', path);
 
       const labelSpan = card.createEl('span', { cls: 'vtm-cat-label', text: name });
       labelSpan.setAttr('title', `${name} — drag onto a tree node or click to open`);
@@ -1603,7 +1628,37 @@ class TreeMapRenderer {
       if (found) this.expanded.add(path);
       return found;
     };
-    walk(this.graph.rootPath, new Set());
+    return walk(this.graph.rootPath, new Set());
+  }
+
+  revealNote(path) {
+    if (!path || !this.graph) return false;
+    if (path !== this.graph.rootPath && !this.graph.fileByPath.has(path)) {
+      new Notice('This note is not shown in the tree map');
+      return false;
+    }
+
+    this.revealedPath = path;
+    const found = path === this.graph.rootPath ? true : this.expandPathsTo(path);
+    if (!found) {
+      const unfiled = (this.graph.unfiledPaths || []).includes(path);
+      if (unfiled) {
+        this.setCategorizeOpen(true);
+        this.renderCategorizeList();
+        requestAnimationFrame(() => {
+          const card = this.catListEl.querySelector(`[data-path="${CSS.escape(path)}"]`);
+          if (card) card.scrollIntoView({ block: 'nearest' });
+        });
+        new Notice('This note is uncategorized');
+        return true;
+      }
+      new Notice('This note is not shown in the tree map');
+      return false;
+    }
+
+    this.render(false);
+    requestAnimationFrame(() => this.centerOnPath(path));
+    return true;
   }
 
   submittedSearchQuery() {
@@ -1663,6 +1718,7 @@ class TreeMapRenderer {
       this.clearSearch();
       return;
     }
+    this.revealedPath = null;
     this.searchQuery = q;
     this.syncSearchMatches();
     if (this.searchMatches.length === 0) {
@@ -1885,12 +1941,14 @@ class TreeMapRenderer {
       const isVirtual = n.path === VIRTUAL_ROOT;
       const isMatch = this.searchMatchSet.has(n.path);
       const isCurrentMatch = currentMatch === n.path;
+      const isRevealed = this.revealedPath === n.path;
       const cls = [
         'vtm-node',
         n.depth === 0 ? 'vtm-node-root' : '',
         isVirtual ? 'vtm-node-virtual' : '',
         isMatch ? 'vtm-node-match' : '',
-        isCurrentMatch ? 'vtm-node-match-current' : '',
+        isCurrentMatch || isRevealed ? 'vtm-node-match-current' : '',
+        isRevealed ? 'vtm-node-revealed' : '',
         n.status ? `vtm-status-${n.status}` : '',
       ]
         .filter(Boolean)
@@ -2043,6 +2101,7 @@ class VaultTreeMapView extends ItemView {
     super(leaf);
     this.plugin = plugin;
     this.customRoot = undefined;
+    this.initialRevealPath = null;
     this.renderer = null;
   }
 
@@ -2066,6 +2125,7 @@ class VaultTreeMapView extends ItemView {
   async setState(state, result) {
     this.customRoot = state?.customRoot;
     this.initialCategorize = Boolean(state?.categorize);
+    this.initialRevealPath = state?.revealPath || null;
     await super.setState(state, result);
     this.renderView();
   }
@@ -2081,6 +2141,7 @@ class VaultTreeMapView extends ItemView {
       root: this.customRoot,
       categorize: this.initialCategorize,
       hoverParent: this,
+      revealPath: this.initialRevealPath,
     });
   }
 
@@ -2326,6 +2387,31 @@ module.exports = class VaultTreeMapPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: 'reveal-current-note',
+      name: 'Reveal current note in map',
+      checkCallback: (checking) => {
+        const file = this.getCurrentMarkdownFile();
+        if (!file) return false;
+        if (!checking) this.revealInTreeMap(file);
+        return true;
+      },
+    });
+
+    const addRevealMenuItem = (menu, file) => {
+      if (!(file instanceof TFile) || file.extension !== 'md') return;
+      menu.addItem((item) =>
+        item
+          .setTitle('Reveal in tree map')
+          .setIcon('git-fork')
+          .onClick(() => this.revealInTreeMap(file))
+      );
+    };
+    this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => addRevealMenuItem(menu, file)));
+    this.registerEvent(
+      this.app.workspace.on('editor-menu', (menu, _editor, info) => addRevealMenuItem(menu, info.file))
+    );
+
+    this.addCommand({
       id: 'categorize-unfiled',
       name: 'Categorize unfiled notes',
       callback: () => this.openTreeMap(undefined, true),
@@ -2376,6 +2462,43 @@ module.exports = class VaultTreeMapPlugin extends Plugin {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
       if (leaf.view instanceof VaultTreeMapView) leaf.view.refresh();
     }
+  }
+
+  getCurrentMarkdownFile() {
+    const active = this.app.workspace.getActiveFile();
+    if (active && active.extension === 'md') return active;
+    for (const path of this.app.workspace.getLastOpenFiles()) {
+      const file = this.app.vault.getAbstractFileByPath(path);
+      if (file instanceof TFile && file.extension === 'md') return file;
+    }
+    return null;
+  }
+
+  async revealInTreeMap(file) {
+    if (!file) {
+      new Notice('No current note to reveal');
+      return;
+    }
+
+    const existing = this.app.workspace
+      .getLeavesOfType(VIEW_TYPE)
+      .find((leaf) => leaf.view instanceof VaultTreeMapView && !leaf.view.customRoot);
+
+    if (existing) {
+      this.app.workspace.setActiveLeaf(existing, { focus: true });
+      if (existing.view instanceof VaultTreeMapView && existing.view.renderer) {
+        existing.view.renderer.revealNote(file.path);
+      }
+      return;
+    }
+
+    const leaf = this.app.workspace.getLeaf('tab');
+    await leaf.setViewState({
+      type: VIEW_TYPE,
+      active: true,
+      state: { revealPath: file.path },
+    });
+    this.app.workspace.setActiveLeaf(leaf, { focus: true });
   }
 
   async openTreeMap(customRoot, categorize = false) {
